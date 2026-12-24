@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { cueText, toCues } from "@/core/cues.ts";
 import { clock } from "@/core/format.ts";
 import type { Clip } from "@/core/jobs.ts";
+import { describeReason } from "@/core/reasons.ts";
 import { keptParts, toClip, toOutput } from "@/core/timeline.ts";
 import { Effects } from "./Effects";
 import { Menu } from "./Menu";
@@ -12,11 +13,13 @@ import { Subtitles } from "./Subtitles";
 type Tab = "story" | "effects" | "subtitles";
 
 /** One clip: vertical player on the left; what it is, its download and one thing at a time to work on, on the right. */
-export function ClipCard({ jobId, clip: initial, youtube, editable, active, onEdit }: {
+export function ClipCard({ jobId, clip: initial, youtube, editable, transcribed, active, onEdit }: {
   jobId: string;
   clip: Clip;
   youtube?: string;
   editable: boolean;
+  /** False when Whisper was not installed for this job. */
+  transcribed: boolean;
   /** Shown now; the others stay mounted so nothing typed is lost. */
   active: boolean;
   /** An edit was queued or removed. */
@@ -25,7 +28,7 @@ export function ClipCard({ jobId, clip: initial, youtube, editable, active, onEd
   const video = useRef<HTMLVideoElement>(null);
   const [clip, setClip] = useState(initial);
   const [time, setTime] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"copied" | "failed" | null>(null);
   const [show, setShow] = useState<"edit" | "original">("edit");
   const [tab, setTab] = useState<Tab>(editable ? "story" : "subtitles");
   const [busy, setBusy] = useState(false);
@@ -65,9 +68,10 @@ export function ClipCard({ jobId, clip: initial, youtube, editable, active, onEd
   };
 
   const copy = async () => {
-    await navigator.clipboard.writeText(lines.join("\n"));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    // The clipboard API can refuse (permissions, an unfocused page): say so instead of failing silently.
+    const ok = await navigator.clipboard?.writeText(lines.join("\n")).then(() => true, () => false);
+    setCopied(ok ? "copied" : "failed");
+    setTimeout(() => setCopied(null), ok ? 1500 : 3000);
   };
 
   const atSource = youtube ? `${youtube}${youtube.includes("?") ? "&" : "?"}t=${Math.floor(clip.start)}s` : undefined;
@@ -105,10 +109,9 @@ export function ClipCard({ jobId, clip: initial, youtube, editable, active, onEd
         <div className="clip-head">
           <div>
             <h2>{edit?.story ?? `Clip ${clip.id}`}</h2>
-            <p className="muted small">
+            <p className="muted small" title={clip.score > 0 ? `Score ${clip.score.toFixed(2)} (used to rank clips within this video)` : undefined}>
               {edit?.story ? `Clip ${clip.id} · ` : ""}{clock(clip.start)}–{clock(clip.end)} in the video · {Math.round(clip.end - clip.start)} s
             </p>
-            {clip.reasons.length > 0 && <p className="muted small">Picked for: {clip.reasons.join(", ")}</p>}
           </div>
           <div className="row">
             <a className="btn primary" href={`${media(edited?.video ?? clip.video)}?download`}>Download {edited ? "edit" : "clip"}</a>
@@ -120,8 +123,17 @@ export function ClipCard({ jobId, clip: initial, youtube, editable, active, onEd
             </Menu>
           </div>
         </div>
-        <span className="sr-only" role="status">{copied ? "Copied" : ""}</span>
-        {copied && <span className="pill ok self-start">Text copied</span>}
+        <div role="status" className={copied ? "" : "sr-only"}>
+          {copied && <span className={`pill ${copied === "copied" ? "ok" : "err"}`}>{copied === "copied" ? "Text copied" : "Copy failed: use Text (.txt)"}</span>}
+        </div>
+        {clip.reasons.length > 0 && (
+          <div className="chips" aria-label="Why this clip was picked">
+            {clip.reasons.map((r) => {
+              const { label, detail } = describeReason(r);
+              return <span key={r} className="pill wrap" title={detail}>{label}</span>;
+            })}
+          </div>
+        )}
 
         {working && (
           <div className="working" role="status">
@@ -148,7 +160,7 @@ export function ClipCard({ jobId, clip: initial, youtube, editable, active, onEd
           </div>
         )}
         <div hidden={open !== "subtitles"}>
-          <Subtitles jobId={jobId} clip={clip} now={now} seek={seek} editable={editable} onSaved={setClip} />
+          <Subtitles jobId={jobId} clip={clip} now={now} seek={seek} editable={editable} transcribed={transcribed} onSaved={setClip} />
         </div>
       </div>
     </section>
