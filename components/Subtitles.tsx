@@ -117,12 +117,10 @@ export function Subtitles({ jobId, clip, now, seek, editable, onSaved }: Props) 
           </>
         ) : (
           <>
-            <span>Raw subtitles (Whisper, unedited)</span>
-            <span>{clip.words.length} words</span>
-            {low > 0 && <span>{low} unsure (dotted)</span>}
+            <span>As heard by Whisper</span>
+            {low > 0 && <span>{low} of {clip.words.length} words unsure (dotted)</span>}
           </>
         )}
-        <span>.srt applies your word list fixes and masking</span>
         <span className="spacer" />
         {editable && clip.cues && (
           <button type="button" className="btn small" disabled={busy} onClick={() => window.confirm("Throw away your edits and go back to Whisper's words?") && put(null)}>

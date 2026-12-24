@@ -5,24 +5,39 @@ import { clock } from "@/core/format.ts";
 import type { Job, TimeRange } from "@/core/jobs.ts";
 import { ClipCard } from "./ClipCard";
 import { StatusPill } from "./StatusPill";
+import { isWorking } from "./Story";
 
-const live = (j: Job) => j.status === "queued" || j.status === "running";
+const busy = (s?: string) => s === "queued" || s === "running";
+const live = (j: Job) => busy(j.status);
+const editing = (j: Job) => j.clips.some((c) => busy(c.edit?.status));
+
+async function load(id: string): Promise<Job | null> {
+  const res = await fetch(`/api/jobs/${id}`, { cache: "no-store" }).catch(() => null);
+  return res?.ok ? ((await res.json()) as Job) : null;
+}
 
 export function JobView({ initial }: { initial: Job }) {
   const router = useRouter();
   const [job, setJob] = useState(initial);
+  const [picked, setPicked] = useState<string | null>(null);
+  // The open clip is in the address, so a reload or a shared link comes back to it.
+  useEffect(() => {
+    const read = () => setPicked(/^#clip-(.+)$/.exec(window.location.hash)?.[1] ?? null);
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
 
   useEffect(() => setJob(initial), [initial]);
 
   useEffect(() => {
-    if (!live(job)) return;
+    if (!live(job) && !editing(job)) return;
     const timer = setInterval(async () => {
-      const res = await fetch(`/api/jobs/${job.id}`, { cache: "no-store" }).catch(() => null);
-      if (!res?.ok) return;
-      const next = (await res.json()) as Job;
+      const next = await load(job.id);
+      if (!next) return;
       setJob(next);
       // Sidebar dots and clip counts come from the server layout.
-      if (!live(next) || next.clips.length !== job.clips.length) router.refresh();
+      if ((live(job) && !live(next)) || next.clips.length !== job.clips.length) router.refresh();
     }, 1500);
     return () => clearInterval(timer);
   }, [job, router]);
@@ -35,6 +50,21 @@ export function JobView({ initial }: { initial: Job }) {
     ...job.ranges.map((r) => ({ key: `${r.start}`, title: `Range ${clock(r.start)}–${clock(r.end)}`, want: r.count, range: r as TimeRange | undefined })),
     ...(job.count > 0 || job.clips.some((c) => !c.range) ? [{ key: "any", title: "Anywhere", want: job.count, range: undefined }] : []),
   ];
+
+  const open = job.clips.find((c) => c.id === picked)?.id ?? job.clips[0]?.id;
+  const steps = (
+    <div className="steps">
+      {job.steps.map((s) => (
+        <div key={s.id} className={`step ${s.status}`}>
+          <div className="step-head">
+            <i className="dot" />
+            {s.label}
+          </div>
+          <div className="step-detail">{s.detail ?? (s.status === "pending" ? "waiting" : s.status)}</div>
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <>
@@ -63,17 +93,13 @@ export function JobView({ initial }: { initial: Job }) {
         </div>
       </div>
 
-      <div className="steps">
-        {job.steps.map((s) => (
-          <div key={s.id} className={`step ${s.status}`}>
-            <div className="step-head">
-              <i className="dot" />
-              {s.label}
-            </div>
-            <div className="step-detail">{s.detail ?? (s.status === "pending" ? "waiting" : s.status)}</div>
-          </div>
-        ))}
-      </div>
+      {/* Progress matters while it runs; afterwards it is only background. */}
+      {job.status === "done" ? (
+        <details className="fold small">
+          <summary>How these clips were found</summary>
+          {steps}
+        </details>
+      ) : steps}
 
       {job.error && (
         <div className="result err" style={{ marginTop: 18 }}>
@@ -85,17 +111,33 @@ export function JobView({ initial }: { initial: Job }) {
         const clips = job.clips.filter((c) => sameRange(c.range, g.range));
         return (
           <div key={g.key} className="section">
-            <h2>
-              {g.title} <span className="muted small">{clips.length}{g.want ? ` / ${g.want}` : ""} clips</span>
-            </h2>
+            {(groups.length > 1 || g.range) && <h2>{g.title}</h2>}
             {clips.length === 0 ? (
               <div className="empty">{live(job) ? "Clips appear here as soon as each one is rendered." : "No clips."}</div>
             ) : (
-              clips.map((c) => <ClipCard key={c.id} jobId={job.id} clip={c} youtube={youtube} editable={!live(job)} />)
+              <nav className="rail" aria-label={g.title}>
+                {clips.map((c) => (
+                  <a key={c.id} href={`#clip-${c.id}`} className={c.id === open ? "on" : ""} aria-current={c.id === open ? "true" : undefined}
+                    onClick={(e) => { e.preventDefault(); window.history.replaceState(null, "", `#clip-${c.id}`); setPicked(c.id); }}>
+                    <img src={`/media/${job.id}/${c.edit?.poster ?? c.poster}`} alt="" />
+                    <span className="rail-text">
+                      <b>{c.edit?.story ?? `Clip ${c.id}`}</b>
+                      <span className="muted">{c.id} · {clock(c.start)}</span>
+                      <span className={isWorking(c.edit) ? "state busy" : c.edit?.status === "error" ? "state err" : c.edit?.video ? "state ok" : "state"}>
+                        {isWorking(c.edit) ? "Editing…" : c.edit?.status === "error" ? "Edit failed" : c.edit?.video ? "Edited" : "Not edited"}
+                      </span>
+                    </span>
+                  </a>
+                ))}
+              </nav>
             )}
           </div>
         );
       })}
+
+      {job.clips.map((c) => (
+        <ClipCard key={c.id} jobId={job.id} clip={c} youtube={youtube} editable={!live(job)} active={c.id === open} onEdit={async () => setJob((await load(job.id)) ?? job)} />
+      ))}
     </>
   );
 }

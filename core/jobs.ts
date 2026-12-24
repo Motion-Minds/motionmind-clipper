@@ -4,10 +4,64 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { EditEvent, Moment } from "./styles/types.ts";
 
 export const HOME = path.resolve(process.env.CLIPPER_HOME ?? path.join(os.homedir(), "MotionMindClipper"));
 export const JOBS = path.join(HOME, "jobs");
 export const jobDir = (id: string) => path.join(JOBS, id);
+
+/**
+ * Shared yt-dlp arguments.
+ * - JS runtime: YouTube's signature / n challenges need one, and yt-dlp only enables Deno by default. This Node is
+ *   always there, so it is passed explicitly; without it many formats (or the whole video) are missing.
+ * - Cookies for age-restricted / members-only / bot-checked links: `$CLIPPER_COOKIES`, else
+ *   `$CLIPPER_HOME/cookies.txt` (Netscape format). Checked per call, so dropping the file in needs no restart.
+ */
+export function ytdlpArgs(): string[] {
+  const args = ["--js-runtimes", `node:${process.execPath}`];
+  const file = process.env.CLIPPER_COOKIES ?? path.join(HOME, "cookies.txt");
+  return fs.existsSync(file) ? [...args, "--cookies", file] : args;
+}
+
+/** A story a clip was edited from before. Kept when a new one replaces it, so nobody's reading of a clip gets lost. */
+export interface SavedStory {
+  at: string;
+  style: string;
+  story?: string;
+  moments?: Moment[];
+  say?: SubtitleCue[];
+  cost?: number;
+  /** The plan, when the user had changed it by hand. */
+  events?: EditEvent[];
+}
+
+export interface ClipEdit {
+  /** What happens in the clip, when a person or an agent said so (`cli.ts moments`); else the style reads it from the speech. */
+  moments?: Moment[];
+  /** What the clip is about, when Claude read it. */
+  story?: string;
+  /** Estimated dollars for that reading. */
+  cost?: number;
+  /** Something the user should know about this edit. */
+  note?: string;
+  /** Corrected speech that came with the moments. */
+  say?: SubtitleCue[];
+  /** Style id (core/styles). */
+  style: string;
+  status: JobStatus;
+  detail?: string;
+  /** The plan; clip-relative times. */
+  events: EditEvent[];
+  /** Set when the user changed the plan. */
+  custom?: boolean;
+  /** Finished video, relative to the job folder; kept while a newer version renders. */
+  video?: string;
+  poster?: string;
+  /** When `video` was rendered. */
+  at?: string;
+  /** Process that renders it, to notice one that died. */
+  pid?: number;
+}
 
 export type StepId = "download" | "analyze" | "transcribe" | "select" | "render";
 export type StepStatus = "pending" | "running" | "done" | "skipped" | "error";
@@ -32,6 +86,8 @@ export interface Word {
 }
 
 export interface Clip {
+  /** Earlier stories, newest first. */
+  stories?: SavedStory[];
   /** "01", "02", … in source order; also the folder name under clips/. */
   id: string;
   /** Source seconds. */
@@ -51,6 +107,8 @@ export interface Clip {
   words: Word[];
   /** Subtitles as edited by the user (clip-relative); when set, the .srt and .txt are written from these. */
   cues?: SubtitleCue[];
+  /** Edited version in a style, next to the plain `video`. */
+  edit?: ClipEdit;
   /** The time range this clip was picked from (absent for clips picked anywhere). */
   range?: TimeRange;
 }

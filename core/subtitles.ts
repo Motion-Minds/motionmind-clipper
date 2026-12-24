@@ -5,7 +5,7 @@ import { editedTxt, rawTxt, toSrt, wordsToCues } from "./captions.ts";
 import { type Clip, type SubtitleCue, jobDir, readJob, saveJob } from "./jobs.ts";
 import { loadWords } from "./words.ts";
 
-function clean(input: unknown, duration: number): SubtitleCue[] {
+export function checkCues(input: unknown, duration: number): SubtitleCue[] {
   if (!Array.isArray(input)) throw new Error("cues must be a list");
   const cues = input.map((c, i) => {
     const start = Math.round(Number((c as SubtitleCue).start) * 100) / 100;
@@ -33,7 +33,7 @@ export function saveSubtitles(jobId: string, clipId: string, cues: unknown): Cli
     fs.writeFileSync(path.join(dir, clip.srt), toSrt(wordsToCues(clip.words), list));
     fs.writeFileSync(path.join(dir, clip.txt), rawTxt(clip.words, clip.start));
   } else {
-    clip.cues = clean(cues, clip.end - clip.start);
+    clip.cues = checkCues(cues, clip.end - clip.start);
     fs.writeFileSync(path.join(dir, clip.srt), toSrt(clip.cues, list));
     fs.writeFileSync(path.join(dir, clip.txt), editedTxt(clip.cues, clip.start));
   }

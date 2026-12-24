@@ -13,7 +13,8 @@ const exec = promisify(execFile);
 const root = path.resolve(import.meta.dirname, "..");
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "clipper Ñ-"));
 const source = path.join(home, "synthetic demo.mp4");
-const env = { ...process.env, CLIPPER_HOME: home };
+// No faster-whisper here even when it is installed: the footage has no speech, and CI does not have it either.
+const env = { ...process.env, CLIPPER_HOME: home, CLIPPER_PYTHON: "none" };
 const RANGE = "0:00:08-0:00:38x1";
 let server: http.Server;
 let link = "";

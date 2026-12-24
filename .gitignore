@@ -9,6 +9,7 @@ next-env.d.ts
 .env.*
 *.pem
 *.key
+cookies*.txt
 *.log
 .venv/
 __pycache__/

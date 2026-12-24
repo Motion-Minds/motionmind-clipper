@@ -1,5 +1,6 @@
 // Per-second signals and peaks (DESIGN.md §3.2–3.3), ffmpeg only.
 // Input: a 16 kHz mono WAV of the stream audio and a small video proxy.
+import type { Audience } from "./audience.ts";
 import { run } from "./proc.ts";
 
 const SR = 16000;
@@ -12,6 +13,10 @@ export interface Signals {
   speech: boolean[];
   /** Loading / respawn / menu screens: frames that recur across the VOD (game-agnostic). */
   recurring: boolean[];
+  /** Chat reactions above the usual rate around that second; absent without a chat replay. */
+  chat?: number[];
+  /** "Most replayed" above the video's own median, 0–1; absent without that graph. */
+  replay?: number[];
   score: number[];
 }
 
@@ -21,6 +26,8 @@ export interface Peak {
   voice: number;
   game: number;
   motion: number;
+  chat?: number;
+  replay?: number;
   /** Set when the peak was moved back from a loading/menu screen to the burst before it. */
   movedFrom?: number;
 }
@@ -153,7 +160,55 @@ const percentile = (v: number[], p: number) => {
   return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
 };
 
-export async function computeSignals(wav: string, video: string, onDetail: (d: string) => void): Promise<Signals> {
+/**
+ * Reactions in the 3–23 s after each second (viewers type late, and the stream has a delay) against the 10-minute mean
+ * around it, in Poisson standard deviations.
+ */
+function reactionZ(perSecond: number[]): number[] {
+  const n = perSecond.length;
+  const after = perSecond.map((_, t) => {
+    let s = 0;
+    for (let u = t + 3; u < Math.min(n, t + 23); u++) s += perSecond[u];
+    return s;
+  });
+  const sum = [0];
+  for (const x of after) sum.push(sum[sum.length - 1] + x);
+  return after.map((x, t) => {
+    const a = Math.max(0, t - 300);
+    const b = Math.min(n, t + 300);
+    const mean = (sum[b] - sum[a]) / (b - a);
+    return (x - mean) / Math.sqrt(mean + 1);
+  });
+}
+
+/** What viewers add to the score of a second. The small unclamped part keeps the top of a very big reaction findable. */
+function audienceScore(sig: Pick<Signals, "chat" | "replay">, t: number): number {
+  const chat = Math.max(0, sig.chat?.[t] ?? 0);
+  return 0.6 * clamp(chat) + 0.01 * chat + 3 * (sig.replay?.[t] ?? 0);
+}
+
+/**
+ * The score of every second (DESIGN.md §3.2). Motion counts little: in most games a high value is just the camera turning.
+ */
+export function scoreSignals(sig: Omit<Signals, "score">, audience: Audience = {}): Signals {
+  const fit = (v: number[]) => Array.from({ length: sig.seconds }, (_, t) => v[t] ?? 0);
+  const chat = audience.chat && reactionZ(fit(audience.chat));
+  let replay: number[] | undefined;
+  if (audience.replay) {
+    const med = percentile(audience.replay, 50);
+    // Everybody plays the first seconds, so the graph starts high whatever happens there.
+    const opening = sig.seconds * 0.02;
+    replay = fit(audience.replay).map((v, t) => (t < opening ? 0 : Math.max(0, v - med) / Math.max(1 - med, 1e-6)));
+  }
+  const out = { ...sig, chat, replay };
+  const sv = smooth(sig.voice.map(clamp));
+  const sg = smooth(sig.game.map(clamp));
+  const sm = smooth(sig.motion.map(clamp));
+  const score = sv.map((v, i) => (sig.recurring[i] ? 0 : 0.5 * v + 0.3 * sg[i] + 0.1 * Math.min(4, sm[i]) + audienceScore(out, i)));
+  return { ...out, score };
+}
+
+export async function computeSignals(wav: string, video: string, onDetail: (d: string) => void, audience: Audience = {}): Promise<Signals> {
   onDetail("audio bands");
   const [full, speechBand, low, high] = await Promise.all([
     bandDb(wav, "anull"),
@@ -174,16 +229,13 @@ export async function computeSignals(wav: string, video: string, onDetail: (d: s
   const voice = voiceZ.map((z, i) => (speech[i] ? z : 0));
   const game = rollingZ(low.map((l, i) => Math.max(l, high[i])), win);
   const motionZ = rollingZ(motion, win);
-  const sv = smooth(voice.map(clamp));
-  const sg = smooth(game.map(clamp));
-  const sm = smooth(motionZ.map(clamp));
-  const score = sv.map((v, i) => (recurring[i] ? 0 : 0.5 * v + 0.3 * sg[i] + 0.2 * sm[i]));
-  return { seconds, voice, game, motion: motionZ, speech, recurring, score };
+  return scoreSignals({ seconds, voice, game, motion: motionZ, speech, recurring }, audience);
 }
 
 /**
  * Top `k` peaks, at least `gap` s apart. A peak right before or on a recurring screen (death → loading screen) moves
- * back to the strongest voice/game burst in the 40 s before it (DESIGN.md §3.3).
+ * back to the strongest voice/game burst in the 40 s before it, unless viewers clearly point at the peak itself
+ * (DESIGN.md §3.3).
  */
 export function findPeaks(sig: Signals, k: number, gap: number): Peak[] {
   const { seconds, score, recurring, voice, game, motion } = sig;
@@ -198,13 +250,13 @@ export function findPeaks(sig: Signals, k: number, gap: number): Peak[] {
       // The death / round end may be the peak itself; only move when a stronger burst came before it.
       let best = -1;
       for (let u = Math.max(0, t0 - 40); u <= t0; u++) if (!recurring[u] && (best < 0 || burst[u] > burst[best])) best = u;
-      if (best >= 0 && best !== t0 && burst[best] > 0.5) {
+      if (best >= 0 && best !== t0 && burst[best] > 0.5 && audienceScore(sig, t0) <= audienceScore(sig, best) + 0.5) {
         t = best;
         movedFrom = t0;
       }
     }
     if (peaks.some((p) => Math.abs(p.t - t) < gap)) continue;
-    peaks.push({ t, score: s, voice: voice[t], game: game[t], motion: motion[t], movedFrom });
+    peaks.push({ t, score: s, voice: voice[t], game: game[t], motion: motion[t], chat: sig.chat?.[t], replay: sig.replay?.[t], movedFrom });
   }
   return peaks;
 }

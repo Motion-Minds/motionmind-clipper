@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const jobs = listJobs()
     .slice(0, 30)
-    .map((j) => ({ id: j.id, title: jobTitle(j), status: j.status, clips: j.clips.length }));
+    .map((j) => ({ id: j.id, title: jobTitle(j), status: j.status, clips: j.clips.length, at: j.createdAt }));
   return (
     <html lang="en">
       <body>

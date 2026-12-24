@@ -8,6 +8,7 @@ export interface SidebarJob {
   title: string;
   status: string;
   clips: number;
+  at: string;
 }
 
 export function Sidebar({ jobs }: { jobs: SidebarJob[] }) {
@@ -36,7 +37,14 @@ export function Sidebar({ jobs }: { jobs: SidebarJob[] }) {
           {jobs.map((j) => (
             <Link key={j.id} href={`/j/${j.id}`} className={`side-link ${pathname === `/j/${j.id}` ? "active" : ""}`} title={j.title}>
               <i className={`dot ${j.status}`} />
-              <span className="side-text">{j.title}</span>
+              <span className="side-text">
+                {j.title}
+                {/* The same video is often imported more than once: the time tells them apart. */}
+                <small suppressHydrationWarning>
+                  {new Date(j.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
+                  {j.status === "error" ? " · failed" : ""}
+                </small>
+              </span>
               {j.clips > 0 && <span className="side-count">{j.clips}</span>}
             </Link>
           ))}

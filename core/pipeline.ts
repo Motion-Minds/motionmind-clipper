@@ -2,17 +2,17 @@
 // Runs in a worker process (core/cli.ts run <id>); every step writes its progress to job.json for the UI.
 import fs from "node:fs";
 import path from "node:path";
+import { type Audience, type ChatLine, chatLines, chatPerSecond, replayPerSecond } from "./audience.ts";
 import { rawTxt, toSrt, wordsToCues } from "./captions.ts";
-import { type Clip, type Job, type Step, type StepId, type TimeRange, type Word, jobDir, readJob, saveJob } from "./jobs.ts";
+import { type Clip, type Job, type Step, type StepId, type TimeRange, type Word, jobDir, readJob, saveJob, ytdlpArgs } from "./jobs.ts";
 import { clock } from "./format.ts";
 import { has, run } from "./proc.ts";
 import { type Peak, type Signals, computeSignals, findPeaks } from "./signals.ts";
+import { type Region, findEngine, transcribe } from "./transcribe.ts";
 import { type WordList, findKeywords, loadWords, whisperPrompt } from "./words.ts";
 
 /** Videos up to this length (TikTok, short uploads) are downloaded whole; longer VODs get a proxy + sections. */
 const SHORT = 600;
-const WHISPER_MODEL = process.env.CLIPPER_WHISPER_MODEL ?? "small";
-const LANGUAGE = process.env.CLIPPER_LANGUAGE ?? "id";
 
 type Detail = (d: string) => void;
 
@@ -22,6 +22,8 @@ interface Ingested {
   /** Full-quality local source (file input or short download); absent for long VODs from a link. */
   full?: string;
   duration: number;
+  /** Viewer data of a link; loads in the background and never fails the job. */
+  audience?: Promise<Audience>;
 }
 
 const now = () => new Date().toISOString();
@@ -56,14 +58,14 @@ async function step<T>(job: Job, id: StepId, fn: (detail: Detail, s: Step) => Pr
  * yt-dlp download to `<out>.<ext>`; returns that file. Found on disk, not parsed from yt-dlp's console output,
  * whose encoding depends on the platform (Windows code pages garble non-ASCII paths).
  */
-async function ytdlp(url: string, args: string[], out: string, label: string, detail: Detail): Promise<string> {
+export async function ytdlp(url: string, args: string[], out: string, label: string, detail: Detail): Promise<string> {
   const dir = path.dirname(out);
   const base = path.basename(out);
   await run(
     "yt-dlp",
     [
       "--no-warnings", "--no-playlist", "--force-overwrites", "--progress", "--newline",
-      "--progress-template", "download:%(progress._percent_str)s", ...args, "-o", `${out}.%(ext)s`, url,
+      "--progress-template", "download:%(progress._percent_str)s", ...ytdlpArgs(), ...args, "-o", `${out}.%(ext)s`, url,
     ],
     {
       onLine(line) {
@@ -93,11 +95,43 @@ async function ffmpegProgress(args: string[], duration: number, label: string, d
   });
 }
 
-async function probe(file: string): Promise<{ duration: number; width?: number; height?: number }> {
+export async function probe(file: string): Promise<{ duration: number; width?: number; height?: number }> {
   const { stdout } = await run("ffprobe", ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", file]);
   const info = JSON.parse(stdout);
   const video = info.streams?.find((s: { codec_type: string }) => s.codec_type === "video");
   return { duration: Number(info.format?.duration ?? 0), width: video?.width, height: video?.height };
+}
+
+/** The chat replay of a very busy, hours-long stream downloads slowly; go on without it after this. */
+const CHAT_TIMEOUT = 10 * 60_000;
+
+/** Downloads the live chat replay and keeps what is needed of it: reactions per second, and short messages without names. */
+export async function fetchChat(url: string, seconds: number, work: string): Promise<void> {
+  const dir = path.join(work, "chat");
+  let lines: ChatLine[] = [];
+  try {
+    await run("yt-dlp", ["--no-warnings", "--no-playlist", ...ytdlpArgs(), "--skip-download", "--write-subs", "--sub-langs", "live_chat",
+      "-o", path.join(dir, "replay"), url], { timeoutMs: CHAT_TIMEOUT });
+    const file = path.join(dir, "replay.live_chat.json");
+    if (exists(file)) {
+      const chat = await chatPerSecond(file, seconds);
+      if (chat) fs.writeFileSync(path.join(work, "chat-reactions.json"), JSON.stringify(chat));
+      lines = await chatLines(file, seconds);
+    }
+    // Written even when empty, so a video without chat is not tried again.
+    fs.writeFileSync(path.join(work, "chat-lines.json"), JSON.stringify(lines));
+  } catch (e) {
+    console.log(`no chat replay: ${(e as Error).message}`);
+  }
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+}
+
+async function loadAudience(url: string, meta: { heatmap?: unknown; subtitles?: Record<string, unknown> }, duration: number, work: string): Promise<Audience> {
+  const seconds = Math.ceil(duration);
+  const replay = replayPerSecond(meta.heatmap, seconds);
+  const counts = path.join(work, "chat-reactions.json");
+  if (!exists(counts) && meta.subtitles?.live_chat) await fetchChat(url, seconds, work);
+  return { replay, chat: exists(counts) ? JSON.parse(fs.readFileSync(counts, "utf8")) : undefined };
 }
 
 async function ingest(job: Job, work: string, detail: Detail): Promise<Ingested> {
@@ -108,12 +142,13 @@ async function ingest(job: Job, work: string, detail: Detail): Promise<Ingested>
   let audioSrc: string;
   let videoSrc: string;
   let duration: number;
+  let audience: Promise<Audience> | undefined;
 
   if (job.input.kind === "url") {
     if (!(await has("yt-dlp"))) throw new Error("yt-dlp is not installed (brew install yt-dlp)");
     const url = job.input.value;
     detail("reading link");
-    const meta = JSON.parse((await run("yt-dlp", ["-J", "--no-warnings", "--no-playlist", url])).stdout);
+    const meta = JSON.parse((await run("yt-dlp", ["-J", "--no-warnings", "--no-playlist", ...ytdlpArgs(), url])).stdout);
     duration = Number(meta.duration ?? 0);
     job.source = {
       title: meta.title ?? url,
@@ -126,6 +161,7 @@ async function ingest(job: Job, work: string, detail: Detail): Promise<Ingested>
       height: meta.height,
     };
     saveJob(job);
+    if (duration) audience = loadAudience(url, meta, duration, work);
     if (!duration || duration <= SHORT) {
       fs.mkdirSync(path.join(dir, "source"), { recursive: true });
       full = await ytdlp(url, ["-f", "bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4"],
@@ -149,18 +185,14 @@ async function ingest(job: Job, work: string, detail: Detail): Promise<Ingested>
       "-crf", "32", proxy], duration, "proxy", detail);
   if (!duration) duration = (await probe(wav)).duration;
   if (job.source && !job.source.duration) job.source.duration = duration;
-  return { wav, proxy, full, duration };
-}
-
-interface Region {
-  start: number;
-  end: number;
+  return { wav, proxy, full, duration, audience };
 }
 
 function regionsFor(peaks: Peak[], n: number, duration: number): Region[] {
   const top = [...peaks].sort((a, b) => b.score - a.score).slice(0, n);
   const regions = top
-    .map((p) => ({ start: Math.max(0, p.t - 20), end: Math.min(duration, p.t + 50) }))
+    // All a clip can cover (see pick): it starts 10 s before the peak and is at most 45 s long, plus a little margin.
+    .map((p) => ({ start: Math.max(0, p.t - 12), end: Math.min(duration, p.t + 38) }))
     .sort((a, b) => a.start - b.start);
   const merged: Region[] = [];
   for (const r of regions) {
@@ -169,39 +201,6 @@ function regionsFor(peaks: Peak[], n: number, duration: number): Region[] {
     else merged.push({ ...r });
   }
   return merged;
-}
-
-async function transcribe(work: string, regions: Region[], list: WordList, detail: Detail): Promise<Word[]> {
-  const out = path.join(work, "whisper");
-  fs.mkdirSync(out, { recursive: true });
-  const words: Word[] = [];
-  const prompt = whisperPrompt(list);
-  for (const [i, r] of regions.entries()) {
-    detail(`region ${i + 1}/${regions.length} (${clock(r.start)}–${clock(r.end)})`);
-    const name = `r${Math.round(r.start)}-${Math.round(r.end)}`;
-    const wav = path.join(out, `${name}.wav`);
-    const json = path.join(out, `${name}.json`);
-    if (!exists(json)) {
-      await run("ffmpeg", ["-v", "error", "-y", "-ss", String(r.start), "-t", String(r.end - r.start), "-i",
-        path.join(work, "audio.wav"), wav]);
-      await run("whisper", [wav, "--model", WHISPER_MODEL, "--language", LANGUAGE, "--task", "transcribe",
-        "--word_timestamps", "True", "--output_format", "json", "--output_dir", out, "--fp16", "False",
-        "--condition_on_previous_text", "False", "--verbose", "False", ...(prompt ? ["--initial_prompt", prompt] : [])]);
-      fs.rmSync(wav, { force: true });
-    }
-    const result = JSON.parse(fs.readFileSync(json, "utf8")) as {
-      segments: { words?: { word: string; start: number; end: number; probability: number }[] }[];
-    };
-    for (const seg of result.segments)
-      for (const w of seg.words ?? [])
-        words.push({
-          start: +(r.start + w.start).toFixed(2),
-          end: +(r.start + w.end).toFixed(2),
-          word: w.word.trim(),
-          p: +w.probability.toFixed(2),
-        });
-  }
-  return words.sort((a, b) => a.start - b.start);
 }
 
 interface Pick {
@@ -215,7 +214,8 @@ interface Pick {
 }
 
 /**
- * Window around each peak (DESIGN.md §3.5), kept inside [lo, hi], keyword bonus, top `count`.
+ * Window around each peak (DESIGN.md §3.5), kept inside [lo, hi], keyword bonus, top `count`. The bonus is a share of
+ * the score, so filler words like "cok" cannot lift a flat moment above a strong one.
  * Never overlaps anything in `taken` (other clips, and the ranges when picking anywhere) or another pick.
  */
 function pick(peaks: Peak[], words: Word[], list: WordList, [lo, hi]: [number, number], count: number, taken: { start: number; end: number }[]): Pick[] {
@@ -232,12 +232,14 @@ function pick(peaks: Peak[], words: Word[], list: WordList, [lo, hi]: [number, n
     const inside = words.filter((w) => w.start >= start && w.end <= end);
     const keywords = findKeywords(inside.map((w) => w.word).join(" "), list);
     const reasons: string[] = [];
+    if ((p.replay ?? 0) > 0.2) reasons.push(p.replay! > 0.6 ? "most replayed" : "often replayed");
+    if ((p.chat ?? 0) > 1) reasons.push(`chat reactions +${p.chat!.toFixed(1)}σ`);
     if (p.voice > 1) reasons.push(`voice +${p.voice.toFixed(1)}σ`);
     if (p.game > 1) reasons.push(`game audio +${p.game.toFixed(1)}σ`);
     if (p.motion > 1) reasons.push(`motion +${p.motion.toFixed(1)}σ`);
     if (keywords.length) reasons.push(`words: ${keywords.join(", ")}`);
     if (p.movedFrom != null) reasons.push(`moved back from ${clock(p.movedFrom)} (loading/menu screen after it)`);
-    return { start, end, peak: p, score: p.score + Math.min(1.05, 0.35 * keywords.length), keywords, reasons };
+    return { start, end, peak: p, score: p.score * (1 + Math.min(0.3, 0.1 * keywords.length)), keywords, reasons };
   });
   const chosen: Pick[] = [];
   for (const c of picks.sort((a, b) => b.score - a.score)) {
@@ -247,7 +249,7 @@ function pick(peaks: Peak[], words: Word[], list: WordList, [lo, hi]: [number, n
   return chosen;
 }
 
-async function loudness(input: string[]): Promise<Record<string, string>> {
+export async function loudness(input: string[]): Promise<Record<string, string>> {
   const { stderr } = await run("ffmpeg", ["-hide_banner", ...input, "-vn", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11:print_format=json",
     "-f", "null", "-"]);
   return JSON.parse(stderr.slice(stderr.lastIndexOf("{"), stderr.lastIndexOf("}") + 1));
@@ -283,7 +285,8 @@ async function renderClip(job: Job, src: Ingested, p: Pick, id: string, words: W
   const video = path.join(dir, "video.mp4");
   await ffmpegProgress([...input, "-filter_complex", graph, "-map", "[v]", "-map", "[au]", "-c:v", "libx264", "-preset", "medium",
     "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", video], p.end - p.start, `clip ${id}: render`, detail);
-  if (section) fs.rmSync(section, { force: true });
+  // Kept in full quality for the edit styles.
+  if (section) fs.renameSync(section, path.join(dir, `source${path.extname(section)}`));
   await run("ffmpeg", ["-v", "error", "-y", "-ss", String(Math.max(0, p.peak.t - p.start)), "-i", video, "-frames:v", "1",
     "-vf", "scale=360:-2", path.join(dir, "poster.jpg")]);
 
@@ -332,7 +335,9 @@ export async function runJob(id: string): Promise<void> {
       ...(job.count > 0 ? [{ range: undefined, lo: 0, hi: src.duration, count: job.count }] : []),
     ];
     const peaks = await step(job, "analyze", async (d) => {
-      const sig: Signals = await computeSignals(src.wav, src.proxy, d);
+      d("viewer data");
+      const audience = (await src.audience) ?? {};
+      const sig: Signals = await computeSignals(src.wav, src.proxy, d, audience);
       fs.writeFileSync(path.join(work, "signals.json"), JSON.stringify(sig));
       const found = groups.map((g) => {
         const own = (t: number) => t >= g.lo && t < g.hi && (g.range != null || !inRange(t));
@@ -340,20 +345,22 @@ export async function runJob(id: string): Promise<void> {
         return findPeaks(masked, Math.max(g.count * 4, 8), g.hi - g.lo <= 900 ? 20 : 60);
       });
       fs.writeFileSync(path.join(work, "peaks.json"), JSON.stringify(found, null, 1));
-      d(`${found.flat().length} peaks in ${clock(sig.seconds)}`);
+      const used = [audience.replay && "most replayed", audience.chat && "chat reactions"].filter(Boolean);
+      d(`${found.flat().length} peaks in ${clock(sig.seconds)}${used.length ? ` · ${used.join(", ")}` : ""}`);
       if (!found.flat().length) throw new Error("no peaks found (silent or static video?)");
       return found;
     });
 
     const words = await step(job, "transcribe", async (d, s) => {
-      if (!(await has("whisper"))) {
+      const engine = await findEngine();
+      if (!engine) {
         s.status = "skipped";
-        d("whisper not installed: clips get no subtitles (pip install openai-whisper)");
+        d("whisper not installed: clips get no subtitles (pip install faster-whisper)");
         return [] as Word[];
       }
       const top = groups.flatMap((g, i) => [...peaks[i]].sort((a, b) => b.score - a.score).slice(0, Math.max(g.count * 2, 3)));
       const regions = regionsFor(top, top.length, src.duration);
-      const w = await transcribe(work, regions, list, d);
+      const w = await transcribe(engine, work, regions, whisperPrompt(list), d);
       fs.writeFileSync(path.join(work, "words.json"), JSON.stringify(w));
       d(`${w.length} words in ${regions.length} regions`);
       return w;
@@ -416,11 +423,12 @@ export async function renderWindows(id: string, windows: Window[]): Promise<void
   saveJob(job);
   try {
     const words = await step(job, "transcribe", async (d, s) => {
-      if (!(await has("whisper"))) {
+      const engine = await findEngine();
+      if (!engine) {
         s.status = "skipped";
         return [] as Word[];
       }
-      return transcribe(work, windows.map((w) => ({ start: Math.max(0, w.start - 2), end: Math.min(src.duration, w.end + 2) })), list, d);
+      return transcribe(engine, work, windows.map((w) => ({ start: Math.max(0, w.start - 2), end: Math.min(src.duration, w.end + 2) })), whisperPrompt(list), d);
     });
     const picks: Pick[] = windows.map((w) => {
       const inside = words.filter((x) => x.start >= w.start && x.end <= w.end);
