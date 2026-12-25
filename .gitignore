@@ -9,6 +9,7 @@ next-env.d.ts
 .env.*
 *.pem
 *.key
+cookies*.txt
 *.log
 .venv/
 __pycache__/
@@ -37,3 +38,6 @@ examples/
 research/
 HIGHLIGHT.md
 TODO.md
+
+# Local instructions for Claude Code; everyone keeps their own
+CLAUDE.md

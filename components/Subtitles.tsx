@@ -119,12 +119,10 @@ export function Subtitles({ jobId, clip, now, seek, editable, transcribed, onSav
           </>
         ) : (
           <>
-            <span>Raw subtitles (Whisper, unedited)</span>
-            <span>{clip.words.length} words</span>
-            {low > 0 && <span>{low} unsure (dotted)</span>}
+            <span>As heard by Whisper</span>
+            {low > 0 && <span>{low} of {clip.words.length} words unsure (dotted)</span>}
           </>
         )}
-        <span>.srt applies your word list fixes and masking</span>
         <span className="spacer" />
         {editable && clip.cues && (
           <button type="button" className="btn small" disabled={busy} onClick={() => window.confirm("Throw away your edits and go back to Whisper's words?") && put(null)}>
@@ -159,7 +157,7 @@ export function Subtitles({ jobId, clip, now, seek, editable, transcribed, onSav
         <div className="empty small">
           {transcribed
             ? "No speech recognised in this clip."
-            : "No subtitles: Whisper isn't installed, so speech wasn't transcribed. Install openai-whisper, then import the video again."}
+            : "No subtitles: Whisper isn't installed, so speech wasn't transcribed. Install faster-whisper (see the README), then import the video again."}
         </div>
       ) : (
         <div className="transcript">

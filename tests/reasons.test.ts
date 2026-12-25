@@ -23,3 +23,10 @@ test("words, moved-back and agent reasons", () => {
 test("unknown reasons (agent notes) pass through unchanged", () => {
   assert.deepEqual(describeReason("boss appears"), { label: "boss appears", detail: "boss appears" });
 });
+
+test("what viewers did is described too", () => {
+  assert.equal(describeReason("chat reactions +5.0σ").label, "Chat went wild");
+  assert.equal(describeReason("chat reactions +1.2σ").label, "Chat a bit busier than usual");
+  assert.equal(describeReason("often replayed").label, "Replayed more than usual");
+  assert.equal(describeReason("most replayed").label, "Viewers replay this part");
+});

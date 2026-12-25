@@ -48,6 +48,14 @@ export function describeReason(raw: string): ReasonLabel {
       detail: `${raw}: the loudest moment was on a recurring screen at ${moved[1]}, so the clip starts at the action just before it`,
     };
   }
+  const chat = /^chat reactions \+([\d.]+)σ$/.exec(raw);
+  if (chat) {
+    const sigma = Number(chat[1]);
+    const label = { "a bit": "Chat a bit busier than usual", much: "Chat much busier than usual", far: "Chat went wild" }[level(sigma)];
+    return { label, detail: `${raw}: reactions in live chat, ${sigma.toFixed(1)}× their usual spread` };
+  }
+  if (raw === "often replayed") return { label: "Replayed more than usual", detail: `${raw}: above average in YouTube's most replayed graph` };
+  if (raw === "most replayed") return { label: "Viewers replay this part", detail: `${raw}: YouTube's most replayed graph peaks here` };
   if (raw === "picked by agent") return { label: "Picked by an agent", detail: "Window chosen with the clips CLI, not by the scorer" };
   return { label: raw, detail: raw };
 }

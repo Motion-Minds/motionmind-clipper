@@ -114,7 +114,9 @@ export function cleanCaption(text: string, list: WordList): string {
   for (const w of list.sensor) {
     out = out.replace(new RegExp(wordRe(w).source, "giu"), (m: string, pre: string) => {
       const word = m.slice(pre.length);
-      return pre + (word.length <= 2 ? word[0] + "*" : word.slice(0, 3) + "*" + word.slice(4));
+      // The fourth letter, or the last but one of a short word: anj*ng, as*h, c*k.
+      const at = Math.max(1, Math.min(3, word.length - 2));
+      return pre + word.slice(0, at) + "*" + word.slice(at + 1);
     });
   }
   return out;

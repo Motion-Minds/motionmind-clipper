@@ -31,10 +31,19 @@ or third-party video footage are included in these assets.*
 - **Choose clips anywhere, inside time ranges, or both.** For example, five clips
   from a stream plus three from a boss fight. Ranges cannot overlap; “anywhere” picks
   stay outside those ranges.
-- **See why a moment was picked.** Voice, game-audio and motion peaks drive selection;
-  excitement words add a scoring bonus. Recurring loading/menu screens are suppressed.
+- **See why a moment was picked.** For YouTube links, the "most replayed" graph and laughing
+  or shocked live-chat messages lead when available; voice, game-audio and motion peaks do the
+  rest, and excitement words add a small bonus. Recurring loading/menu screens are suppressed.
 - **Export vertical video.** H.264 / AAC MP4, 1080 × 1920 at 30 fps, full frame over
   a blurred background, with audio normalization targeting −14 LUFS.
+- **Edit clips in a style.** *Meme* reads what happens (he starts something, a joke falls flat,
+  he spots something, it scares him) and tells each moment its own way, silence included. Change any text, camera move or effect and render
+  again; add your own pictures and sounds. The plain clip stays.
+- **Keep every story.** Each edit shows its moments and why they are there. Rendering again keeps them, and a story you
+  replace can be brought back. What fits when is collected in [docs/EDIT-CONTEXTS.md](docs/EDIT-CONTEXTS.md).
+- **Claude finds the joke (optional).** Tick *Let Claude watch the clip* and it decides what the moments are, with a reason
+  for each. This sends that clip's frames, speech and chat to Anthropic and costs about $0.10 per clip. It needs
+  an Anthropic API key in `ANTHROPIC_API_KEY` (https://platform.claude.com) and is off by default.
 - **Review and edit subtitles.** Click Whisper words to seek; edit, retime, add or
   delete subtitle lines. Download `.srt` / `.txt`, or reset edits to the original words.
 - **Teach it your vocabulary.** A plain-text word list holds names, excitement phrases,
@@ -45,7 +54,7 @@ or third-party video footage are included in these assets.*
 ```mermaid
 flowchart LR
   A["Recording or link"] --> B["Audio + low-res proxy"]
-  B --> C["Find audio / motion peaks"]
+  B --> C["Find audio / motion / viewer peaks"]
   C --> D["Whisper near top peaks"]
   D --> E["Rank non-overlapping clips"]
   E --> F["Vertical MP4 + SRT + TXT"]
@@ -66,8 +75,8 @@ Clone this repository using GitHub's **Code** menu, then open its directory in y
 | --- | --- |
 | Node.js **22.18+** and npm | UI, CLI and background worker; native TypeScript execution |
 | `ffmpeg` and `ffprobe` on `PATH` | All video/audio analysis and rendering |
-| `yt-dlp` on `PATH` | Importing links; not needed for local recordings |
-| `whisper` on `PATH` | Optional local transcription; provided by `openai-whisper` |
+| `yt-dlp` **2025.11.12+** on `PATH` | Importing links; not needed for local recordings. Older versions fail on every link |
+| Python with `faster-whisper` | Optional local transcription (subtitles) |
 
 On **macOS with Homebrew**:
 
@@ -75,18 +84,24 @@ On **macOS with Homebrew**:
 brew install node ffmpeg yt-dlp
 ```
 
-For subtitles, install [openai-whisper](https://github.com/openai/whisper) in a Python
-environment. Python 3.11 is a conservative choice:
+For subtitles, install [faster-whisper](https://github.com/SYSTRAN/faster-whisper) in a Python
+environment inside this folder. Python 3.11 is a conservative choice:
 
 ```bash
 brew install python@3.11
 python3.11 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade openai-whisper
-whisper --help
+.venv/bin/python -m pip install --upgrade faster-whisper
 ```
 
-Keep that environment active when starting Clipper so the worker can find `whisper`.
+For edit styles, also install `numpy "opencv-python-headless<5"` in the same environment. On macOS they also need
+Homebrew's `ffmpeg-full`, since its regular `ffmpeg` cannot draw text; Clipper finds it by itself:
+
+```bash
+brew install ffmpeg-full
+```
+
+Clipper finds `.venv` by itself; set `CLIPPER_PYTHON` to use another Python. The `whisper` command of
+`openai-whisper` still works when `faster-whisper` is missing, but is much slower on a CPU.
 The first transcription downloads the selected model; allow time and disk space for
 the model, recordings, proxies and rendered clips.
 
@@ -104,20 +119,17 @@ Open a **new** terminal afterwards so the updated `PATH` is picked up, then chec
 ```powershell
 winget install --id Python.Python.3.11 -e
 py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade openai-whisper
-whisper --help
+.\.venv\Scripts\python.exe -m pip install --upgrade faster-whisper numpy "opencv-python-headless<5"
+# Only with an NVIDIA graphics card (about 900 MB), several times faster:
+.\.venv\Scripts\python.exe -m pip install nvidia-cublas-cu12
 ```
 
-If PowerShell refuses to run `Activate.ps1`, run
-`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in that window first.
-
 On Linux, install Node and FFmpeg using your preferred package manager, then follow
-the upstream yt-dlp and Whisper installation instructions.
+the upstream yt-dlp and faster-whisper installation instructions.
 
 **Platform status:** macOS (Apple Silicon) is used day to day. CI runs the whole pipeline
-(local file, exact windows, link download through yt-dlp; without Whisper) on Ubuntu and
-Windows. Whisper transcription and real YouTube / TikTok downloads are not covered by CI.
+(local file, exact windows, link download through yt-dlp; without Whisper) and renders one edit on Ubuntu
+and Windows. Whisper transcription and real YouTube / TikTok downloads are not covered by CI.
 
 ### 2. Start Clipper
 
@@ -196,11 +208,25 @@ npm start
 | --- | --- | --- |
 | `CLIPPER_HOME` | `~/MotionMindClipper` | Job files, uploads, exports and your word list |
 | `CLIPPER_WHISPER_MODEL` | `small` | Whisper model; larger models need more resources |
+| `CLIPPER_DEVICE` | `auto` | `cuda`, `cpu`, or `auto`: the NVIDIA GPU when it works, else the CPU |
+| `CLIPPER_PYTHON` | `.venv`, then `python` | Python that has `faster-whisper` |
 | `CLIPPER_LANGUAGE` | `id` | Transcription language, e.g. `en` for English |
+| `CLIPPER_COOKIES` | `cookies.txt` in `CLIPPER_HOME` | Cookies file for links that need a signed-in account |
+
+**Links that need an account** (age-restricted, members-only, or "confirm you're not a bot"): export your browser's
+cookies for that site in Netscape format, following the
+[yt-dlp guide](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp), and save them as
+`~/MotionMindClipper/cookies.txt`. No restart is needed. yt-dlp uses the file for every link and also updates it, so
+give it a copy of its own. Whoever has this file can use your account: never share or commit it, and delete it when you no
+longer need it.
 
 ```text
 ~/MotionMindClipper/
 ├── words.txt                 Your vocabulary, created on first use
+├── memes/                    Your PNG/JPG/WebP pictures for edits
+├── sounds/                   Your sounds instead of the built-in ones: whoosh, pop, boom, ding, riser,
+                              tick, snap, crow, scratch, drone, alert, huh, love, shock,
+                              violin, shutter, faaah, thud, awkward, getout, dexter (.mp3/.wav)
 └── jobs/<id>/
     ├── job.json              Source, progress, selection reasons and edits
     ├── worker.log            Background worker output
@@ -222,7 +248,8 @@ worker is using them.
 
 ## Limits and safety
 
-- **Heuristics, not semantic understanding.** Loudness and motion can miss a quiet clutch
+- **Heuristics, not semantic understanding.** Without viewer data (local files, other sites, brand-new
+  streams) only sound and motion are left. They can miss a quiet clutch
   or overrate camera movement. Long, uniformly intense fights may not stand out.
   Constrain the search with ranges, or use exact CLI windows.
 - **Subtitles need review.** Mixed game audio, names and overlapping voices can confuse
@@ -259,7 +286,8 @@ npm run build
 `npm test` needs `ffmpeg`, `ffprobe` and `yt-dlp` on `PATH`: besides the local request
 boundaries and upload names, it runs the real CLI end to end on synthetic footage
 (local file, exact windows, link download through a local HTTP server), under a data
-folder with a space and a non-ASCII character. CI runs all checks on Ubuntu and Windows,
+folder with a space and a non-ASCII character. The edit renderer is tested when OpenCV and an ffmpeg with
+libass are installed, and always in CI. CI runs all checks on Ubuntu and Windows,
 Node 22.18 and 24. Highlight quality and Whisper are not covered; for processing
 changes, also exercise a short recording you are allowed to share and inspect the output.
 Keep job data, models, recordings, optional font files and personal word lists out of PRs.
