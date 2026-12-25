@@ -6,7 +6,7 @@ import { type Audience, type ChatLine, chatLines, chatPerSecond, replayPerSecond
 import { rawTxt, toSrt, wordsToCues } from "./captions.ts";
 import { type Clip, type Job, type Step, type StepId, type TimeRange, type Word, jobDir, readJob, saveJob, ytdlpArgs } from "./jobs.ts";
 import { clock } from "./format.ts";
-import { has, run } from "./proc.ts";
+import { has, run, TimeoutError } from "./proc.ts";
 import { type Peak, type Signals, computeSignals, findPeaks } from "./signals.ts";
 import { type Region, findEngine, transcribe } from "./transcribe.ts";
 import { type WordList, findKeywords, loadWords, whisperPrompt } from "./words.ts";
@@ -106,12 +106,13 @@ export async function probe(file: string): Promise<{ duration: number; width?: n
 const CHAT_TIMEOUT = 10 * 60_000;
 
 /** Downloads the live chat replay and keeps what is needed of it: reactions per second, and short messages without names. */
-export async function fetchChat(url: string, seconds: number, work: string): Promise<void> {
+export async function fetchChat(url: string, seconds: number, work: string, timeoutMs = CHAT_TIMEOUT): Promise<void> {
+  const kept = path.join(work, "chat-lines.json");
   const dir = path.join(work, "chat");
   let lines: ChatLine[] = [];
   try {
     await run("yt-dlp", ["--no-warnings", "--no-playlist", ...ytdlpArgs(), "--skip-download", "--write-subs", "--sub-langs", "live_chat",
-      "-o", path.join(dir, "replay"), url], { timeoutMs: CHAT_TIMEOUT });
+      "-o", path.join(dir, "replay"), url], { timeoutMs });
     const file = path.join(dir, "replay.live_chat.json");
     if (exists(file)) {
       const chat = await chatPerSecond(file, seconds);
@@ -119,9 +120,11 @@ export async function fetchChat(url: string, seconds: number, work: string): Pro
       lines = await chatLines(file, seconds);
     }
     // Written even when empty, so a video without chat is not tried again.
-    fs.writeFileSync(path.join(work, "chat-lines.json"), JSON.stringify(lines));
+    fs.writeFileSync(kept, JSON.stringify(lines));
   } catch (e) {
     console.log(`no chat replay: ${(e as Error).message}`);
+    // Too slow once is too slow for the next edit too. Other failures (no connection) may pass, so those are tried again.
+    if (e instanceof TimeoutError && !fs.existsSync(kept)) fs.writeFileSync(kept, "[]");
   }
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }

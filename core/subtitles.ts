@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { editedTxt, rawTxt, toSrt, wordsToCues } from "./captions.ts";
-import { type Clip, type SubtitleCue, jobDir, readJob, saveJob } from "./jobs.ts";
+import { type Clip, type SubtitleCue, jobDir, readJob, saveJob, withJobLock } from "./jobs.ts";
 import { loadWords } from "./words.ts";
 
 export function checkCues(input: unknown, duration: number): SubtitleCue[] {
@@ -21,6 +21,10 @@ export function checkCues(input: unknown, duration: number): SubtitleCue[] {
 
 /** `cues: null` resets to Whisper's raw words. Returns the updated clip. */
 export function saveSubtitles(jobId: string, clipId: string, cues: unknown): Clip {
+  return withJobLock(jobId, () => save(jobId, clipId, cues));
+}
+
+function save(jobId: string, clipId: string, cues: unknown): Clip {
   const job = readJob(jobId);
   if (!job) throw new Error("job not found");
   if (job.status === "running" || job.status === "queued") throw new Error("This video is still being processed; edit when it is done.");

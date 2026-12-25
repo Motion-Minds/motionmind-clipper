@@ -191,6 +191,38 @@ export function saveJob(job: Job): void {
   replaceFile(tmp, file);
 }
 
+const LOCK_STALE = 5000;
+
+/**
+ * Runs `change` (read job.json, change it, save it) while no other process does the same: the edits worker reports its
+ * progress in the file the UI saves subtitles to. Keep it short, since the others wait. Do not nest.
+ */
+export function withJobLock<T>(id: string, change: () => T): T {
+  // No such job: `change` says so itself.
+  if (!readJob(id)) return change();
+  const lock = path.join(jobDir(id), "job.lock");
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, "wx"));
+      break;
+    } catch (e) {
+      // Windows reports a lock that is just being deleted as EPERM/EACCES/EBUSY.
+      const code = (e as NodeJS.ErrnoException).code ?? "";
+      if (code !== "EEXIST" && !(process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(code))) throw e;
+      // Left behind by a process that died while it held the lock.
+      const since = fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+      if (since != null && Date.now() - since > LOCK_STALE) fs.rmSync(lock, { force: true });
+      else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+  try {
+    return change();
+  } finally {
+    // `recursive` only because maxRetries (Windows file locks) is ignored without it.
+    fs.rmSync(lock, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
 /** Windows: antivirus and indexers briefly lock fresh files, so replacing one can fail with EPERM/EACCES/EBUSY. */
 function replaceFile(from: string, to: string): void {
   for (let attempt = 0; ; attempt++) {

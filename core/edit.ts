@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { toAss } from "./ass.ts";
 import type { ChatLine } from "./audience.ts";
-import { HOME, type Clip, type ClipEdit, type Job, type SavedStory, type SubtitleCue, jobDir, readJob, saveJob } from "./jobs.ts";
+import { HOME, type Clip, type ClipEdit, type Job, type SavedStory, type SubtitleCue, jobDir, readJob, saveJob, withJobLock } from "./jobs.ts";
 import { share, words } from "./moments-check.ts";
 import { fetchChat, loudness, probe, ytdlp } from "./pipeline.ts";
 import { run } from "./proc.ts";
@@ -12,7 +12,7 @@ import { aiReady, readSettings } from "./settings.ts";
 import { STYLES, styleById } from "./styles/index.ts";
 import { phrasesFrom, phrasesFromCues } from "./styles/text.ts";
 import { type EditEvent, EFFECTS, MARKS, type Moment, MOMENTS, SOUND_NAMES, STEP, type StyleContext, TEXTS, VIEWS } from "./styles/types.ts";
-import { applyCuts, keptParts } from "./timeline.ts";
+import { applyCuts, keptParts, placeFreezes } from "./timeline.ts";
 import { findPython } from "./transcribe.ts";
 import { cleanCaption, loadWords } from "./words.ts";
 
@@ -38,11 +38,13 @@ const alive = (pid?: number) => {
 
 /** Changes one clip's edit on a fresh copy of job.json: the UI may have saved subtitles meanwhile. */
 function patch(jobId: string, clipId: string, change: Partial<ClipEdit>): void {
-  const job = readJob(jobId);
-  const clip = job?.clips.find((c) => c.id === clipId);
-  if (!job || !clip?.edit) return;
-  Object.assign(clip.edit, change);
-  saveJob(job);
+  withJobLock(jobId, () => {
+    const job = readJob(jobId);
+    const clip = job?.clips.find((c) => c.id === clipId);
+    if (!job || !clip?.edit) return;
+    Object.assign(clip.edit, change);
+    saveJob(job);
+  });
 }
 
 const ONE_OF: Record<string, [string, readonly string[]]> = {
@@ -56,7 +58,7 @@ const ONE_OF: Record<string, [string, readonly string[]]> = {
 /** A plan from the browser, checked: known fields only, times inside the clip. */
 export function checkEvents(input: unknown, duration: number, memes: string[]): EditEvent[] {
   if (!Array.isArray(input) || input.length > 500) throw new Error("events must be a list");
-  return input.map((raw, i): EditEvent => {
+  const events = input.map((raw, i): EditEvent => {
     const e = raw as Record<string, unknown>;
     const fail = (why: string) => new Error(`Event ${i + 1}: ${why}`);
     const t = Math.round(Number(e.t) * 100) / 100;
@@ -85,7 +87,8 @@ export function checkEvents(input: unknown, duration: number, memes: string[]): 
     const zoom = Number(e.zoom);
     const spot = type === "mark" || (type === "camera" && e.x != null && e.y != null) ? { x: share(e.x), y: share(e.y) } : {};
     return { type, ...span, [rule[0]]: e[rule[0]], ...(type === "camera" && zoom ? { zoom: Math.min(3, Math.max(0.5, zoom)) } : {}), ...spot } as EditEvent;
-  }).sort((a, b) => a.t - b.t);
+  });
+  return placeFreezes(events, duration).sort((a, b) => a.t - b.t);
 }
 
 const KEPT = 20;
@@ -111,7 +114,11 @@ export interface EditRequest {
 }
 
 /** Puts a clip in line for a style. A story that gets replaced moves to `clip.stories`. */
-export function queueEdit(jobId: string, clipId: string, style: string, { events, read, fresh, restore }: EditRequest = {}): { clip: Clip; start: boolean } {
+export function queueEdit(jobId: string, clipId: string, style: string, request: EditRequest = {}): { clip: Clip; start: boolean } {
+  return withJobLock(jobId, () => queue(jobId, clipId, style, request));
+}
+
+function queue(jobId: string, clipId: string, style: string, { events, read, fresh, restore }: EditRequest): { clip: Clip; start: boolean } {
   const job = readJob(jobId);
   const clip = job?.clips.find((c) => c.id === clipId);
   if (!job || !clip) throw new Error("clip not found");
@@ -134,6 +141,10 @@ export function queueEdit(jobId: string, clipId: string, style: string, { events
 }
 
 export function removeEdit(jobId: string, clipId: string): Clip {
+  return withJobLock(jobId, () => remove(jobId, clipId));
+}
+
+function remove(jobId: string, clipId: string): Clip {
   const job = readJob(jobId);
   const clip = job?.clips.find((c) => c.id === clipId);
   if (!job || !clip) throw new Error("clip not found");
@@ -275,7 +286,7 @@ async function renderEdit(job: Job, clip: Clip, detail: (d: string) => void): Pr
       }
     }
     const spoken = (m: Moment): Moment => ({ ...m, ...(m.text ? { text: clean(m.text) } : {}) });
-    events = style.plan({ ...ctx, moments: known.moments?.map(spoken) });
+    events = placeFreezes(style.plan({ ...ctx, moments: known.moments?.map(spoken) }), duration);
     patch(job.id, clip.id, { events, ...known });
   }
 

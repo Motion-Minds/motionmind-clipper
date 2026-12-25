@@ -10,6 +10,9 @@ export interface RunOptions {
   timeoutMs?: number;
 }
 
+/** The command ran longer than `timeoutMs`. */
+export class TimeoutError extends Error {}
+
 /** Run a command; resolves with stdout/stderr text, rejects with the stderr tail on a non-zero exit. */
 export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<{ stdout: string; stderr: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<{ stdout: string; stderr: string }>();
@@ -49,7 +52,7 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
   });
   child.on("close", (code) => {
     clearTimeout(timer);
-    if (timedOut) return reject(new Error(`${cmd} took longer than ${Math.round(opts.timeoutMs! / 1000)} s`));
+    if (timedOut) return reject(new TimeoutError(`${cmd} took longer than ${Math.round(opts.timeoutMs! / 1000)} s`));
     const stdout = Buffer.concat(out).toString("utf8");
     const stderr = Buffer.concat(err).toString("utf8");
     if (code === 0) resolve({ stdout, stderr });

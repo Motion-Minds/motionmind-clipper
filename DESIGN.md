@@ -21,7 +21,8 @@ flowchart LR
 ```
 
 - **One folder per job**, `job.json` is the single source of truth (status, steps with progress text, clips). The
-  worker rewrites it atomically (temp file + rename); the UI only reads it, except subtitle edits on finished jobs.
+  worker rewrites it atomically (temp file + rename); the UI only reads it, except subtitle edits and queued
+  edit styles on finished jobs. Those and the edits worker take turns through `job.lock` (`withJobLock`).
 - **The worker is a separate, detached Node process** (Node's type stripping runs `core/*.ts` directly), so a job
   survives page reloads and does not block the UI server.
 - **External tools**: ffmpeg/ffprobe for everything audio/video, yt-dlp for links, faster-whisper (or openai-whisper) for speech. No
@@ -64,7 +65,7 @@ Code map:
   - Longer: only an audio track (`ba[ext=m4a]`) and a ≤ 160p video are downloaded for analysis; each picked clip is
     later downloaded alone at ≤ 1080p with `--download-sections`.
 - **Viewer data** (links only, best effort): the "most replayed" graph from `yt-dlp -J`, and the live chat replay, fetched
-  alongside the media for at most 10 min. Kept are reaction counts per second and short plain messages
+  alongside the media for at most 10 min; edits do not try again after such a timeout. Kept are reaction counts per second and short plain messages
   (for chat bubbles in edit styles), never who wrote them.
 - **File**: used in place (uploads are streamed to `jobs/<id>/source/`, never buffered in memory).
 - Then: `audio.wav` (16 kHz mono) and `proxy-video.mp4` (5 fps, 256 px wide) for analysis.
@@ -166,7 +167,7 @@ not styles, so a new style is one file plus a line in `core/styles/index.ts`.
 | `sound` | `whoosh`, `pop`, `boom`, `ding`, `riser`, `tick`, `snap`, `crow`, `scratch`, `drone`, `alert`, `huh`, `love`, `shock`, `violin`, `shutter`, `faaah`, `thud`, `awkward`, `getout`, `dexter`: made in code, or the user's `$CLIPPER_HOME/sounds/<name>.mp3` (silence around it is trimmed, loudness matched to the voice) |
 | `music` | one of those sounds as background music: repeated, lower while he talks, stops dead |
 | `quiet`, `voice` | no sound from the clip; the voice squeaky |
-| `freeze` | the clip stops for a while, on its last frame or on black, with a title |
+| `freeze` | the clip stops for a while, on its last frame or on black, with a title; at the very start (or right after a cut) it moves 0.1 s on, so there is a frame to hold |
 | `cut` | leaves that part out |
 
 **Moments.** The meme style never adds an effect because it is time for one. The clip is first read as a row of moments
