@@ -1,12 +1,13 @@
 // Edited versions of clips (DESIGN.md §3.8): plan the style, render it next to the plain clip, keep the plan editable.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { toAss } from "./ass.ts";
 import type { ChatLine } from "./audience.ts";
 import { HOME, type Clip, type ClipEdit, type Job, type SavedStory, type SubtitleCue, jobDir, readJob, saveJob, withJobLock } from "./jobs.ts";
 import { share, words } from "./moments-check.ts";
 import { fetchChat, loudness, probe, ytdlp } from "./pipeline.ts";
-import { run } from "./proc.ts";
+import { findFfmpeg, run } from "./proc.ts";
 import { readClip } from "./reader.ts";
 import { aiReady, readSettings } from "./settings.ts";
 import { STYLES, styleById } from "./styles/index.ts";
@@ -26,8 +27,9 @@ export function listMemes(): string[] {
   return fs.readdirSync(MEMES).filter((f) => /\.(png|jpe?g|webp)$/i.test(f)).sort();
 }
 
-const alive = (pid?: number) => {
-  if (!pid) return false;
+/** Whether the process that wrote down its number at `since` still runs. After a restart that number means nothing. */
+const alive = ({ pid, since }: { pid?: number; since?: string } = {}) => {
+  if (!pid || (since && Date.parse(since) < Date.now() - os.uptime() * 1000 - 5000)) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -35,6 +37,29 @@ const alive = (pid?: number) => {
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 };
+
+/** A worker needs a moment to start; an edit that waits longer than this without one waits for nothing. */
+const START_GRACE = 30_000;
+
+/** The job as the UI should show it: edits whose process died are failed, so they can be started again. */
+export function withDeadEdits(job: Job): Job {
+  const working = (c: Clip) => c.edit?.status === "running" && alive(c.edit);
+  const active = alive(job.editor) || job.clips.some(working);
+  const dead = (c: Clip) =>
+    (c.edit?.status === "running" && !working(c)) ||
+    (c.edit?.status === "queued" && !active && Date.now() - Date.parse(c.edit.since ?? job.createdAt) > START_GRACE);
+  return { ...job, clips: job.clips.map((c) => (dead(c) ? { ...c, edit: { ...c.edit!, status: "error", detail: "The edit was interrupted before it was done. Render it again." } } : c)) };
+}
+
+/** Speech as short phrases, with the word list applied: the user's own corrections first, then an agent's, then what Whisper heard. */
+export function spokenPhrases(clip: Pick<Clip, "words" | "cues">, say: SubtitleCue[] | undefined, clean: (text: string) => string): SubtitleCue[] {
+  const cues = clip.cues ?? say;
+  return (cues ? phrasesFromCues(cues) : phrasesFrom(clip.words)).map((p) => ({ ...p, text: clean(p.text) }));
+}
+
+/** The word list applied to everything of a moment that ends up on screen. */
+export const cleanMoment = (m: Moment, clean: (text: string) => string): Moment =>
+  ({ ...m, ...(m.text ? { text: clean(m.text) } : {}), ...(m.lines ? { lines: m.lines.map(clean) } : {}) });
 
 /** Changes one clip's edit on a fresh copy of job.json: the UI may have saved subtitles meanwhile. */
 function patch(jobId: string, clipId: string, change: Partial<ClipEdit>): void {
@@ -124,7 +149,7 @@ function queue(jobId: string, clipId: string, style: string, { events, read, fre
   if (!job || !clip) throw new Error("clip not found");
   if (job.status === "running" || job.status === "queued") throw new Error("This video is still being processed; edit when it is done.");
   if (!styleById(style)) throw new Error(`Unknown style (use ${STYLES.map((s) => s.id).join(", ")})`);
-  const busy = (e?: ClipEdit) => e?.status === "running" && alive(e.pid);
+  const busy = (e?: ClipEdit) => e?.status === "running" && alive(e);
   if (busy(clip.edit)) throw new Error("This clip is being edited; wait until it is done.");
   const back = restore == null ? undefined : clip.stories?.find((s) => s.at === restore);
   if (restore != null && !back) throw new Error("That earlier story is gone.");
@@ -135,9 +160,9 @@ function queue(jobId: string, clipId: string, style: string, { events, read, fre
   if (back) clip.stories = clip.stories!.filter((s) => s.at !== back.at);
   const none = { moments: undefined, say: undefined, story: undefined, cost: undefined };
   const told = back ? { ...none, moments: back.moments, say: back.say, story: back.story, cost: back.cost } : read ? { ...none, ...read } : fresh ? none : {};
-  clip.edit = { ...clip.edit, ...told, style, status: "queued", detail: undefined, note: undefined, events: plan, custom: own != null };
+  clip.edit = { ...clip.edit, ...told, style, status: "queued", detail: undefined, note: undefined, events: plan, custom: own != null, pid: undefined, since: new Date().toISOString() };
   saveJob(job);
-  return { clip, start: !job.clips.some((c) => busy(c.edit)) };
+  return { clip, start: !alive(job.editor) && !job.clips.some((c) => busy(c.edit)) };
 }
 
 export function removeEdit(jobId: string, clipId: string): Clip {
@@ -148,7 +173,7 @@ function remove(jobId: string, clipId: string): Clip {
   const job = readJob(jobId);
   const clip = job?.clips.find((c) => c.id === clipId);
   if (!job || !clip) throw new Error("clip not found");
-  if (clip.edit?.status === "running" && alive(clip.edit.pid)) throw new Error("This clip is being edited; wait until it is done.");
+  if (clip.edit?.status === "running" && alive(clip.edit)) throw new Error("This clip is being edited; wait until it is done.");
   for (const f of [clip.edit?.video, clip.edit?.poster]) if (f) fs.rmSync(path.join(jobDir(jobId), f), { force: true, maxRetries: 5 });
   keepStory(clip);
   delete clip.edit;
@@ -159,11 +184,24 @@ function remove(jobId: string, clipId: string): Clip {
 /** Renders every queued edit of a job, one after the other. */
 export async function runEdits(jobId: string): Promise<boolean> {
   let ok = true;
-  for (;;) {
+  const since = new Date().toISOString();
+  // Taking the next edit and signing off happen under the lock: an edit queued meanwhile is either seen here or starts its own worker.
+  const next = () => withJobLock(jobId, () => {
     const job = readJob(jobId);
     const clip = job?.clips.find((c) => c.edit?.status === "queued");
-    if (!job || !clip) return ok;
-    patch(jobId, clip.id, { status: "running", detail: "starting", pid: process.pid });
+    if (!job) return undefined;
+    if (clip) {
+      Object.assign(clip.edit!, { status: "running", detail: "starting", pid: process.pid, since: new Date().toISOString() });
+      job.editor = { pid: process.pid, since };
+    } else if (job.editor?.pid === process.pid) delete job.editor;
+    else return undefined;
+    saveJob(job);
+    return clip && { job, clip };
+  });
+  for (;;) {
+    const taken = next();
+    if (!taken) return ok;
+    const { job, clip } = taken;
     try {
       await renderEdit(job, clip, (detail) => patch(jobId, clip.id, { detail }));
     } catch (e) {
@@ -221,7 +259,7 @@ export function brief(jobId: string, clipId: string): object {
     seconds: at(clip.end - clip.start),
     peak: at(clip.peak - clip.start),
     video: path.join(jobDir(jobId), clip.video),
-    speech: phrasesFrom(clip.words).map((p) => `${at(p.start)} ${p.text}`),
+    speech: (clip.cues ? phrasesFromCues(clip.cues) : phrasesFrom(clip.words)).map((p) => `${at(p.start)} ${p.text}`),
     chat: chat.filter((l) => l.t >= clip.start - 5 && l.t <= clip.end + 12).map((l) => `${at(l.t - clip.start)} ${l.text}`),
     kinds: MOMENTS,
     answer: { say: [{ start: 0, end: 1, text: "corrected speech, optional" }], moments: [{ kind: "notice", t: 0, end: 1, text: "optional", lines: ["optional"], x: 0.5, y: 0.5, mark: MARKS.join("|"), sound: SOUND_NAMES.join("|") }] },
@@ -231,6 +269,8 @@ export function brief(jobId: string, clipId: string): object {
 async function renderEdit(job: Job, clip: Clip, detail: (d: string) => void): Promise<void> {
   const python = await findPython("cv2");
   if (!python) throw new Error('Edit styles need Python with OpenCV: pip install numpy "opencv-python-headless<5"');
+  const ffmpeg = await findFfmpeg("ass");
+  if (!ffmpeg) throw new Error("Edit styles need an ffmpeg that can draw text (with libass). With Homebrew: brew install ffmpeg-full");
   const dir = path.join(jobDir(job.id), "clips", clip.id);
   const work = path.join(jobDir(job.id), ".clipper");
   const tmp = path.join(work, `edit-${clip.id}`);
@@ -244,7 +284,7 @@ async function renderEdit(job: Job, clip: Clip, detail: (d: string) => void): Pr
   if (!size.width || !size.height) throw new Error("the clip has no picture");
   // 1080p is plenty for a 1080-wide result and keeps 4K recordings fast.
   const file = path.join(tmp, "job.json");
-  const base = { input, width: size.width, height: size.height, dir: tmp, faces: path.join(tmp, "faces.json"), head: path.join(tmp, "head.json"), track: path.join(tmp, "track.json"), mix: path.join(tmp, "mix.wav"), sounds: SOUNDS, memes: MEMES };
+  const base = { ffmpeg, input, width: size.width, height: size.height, dir: tmp, faces: path.join(tmp, "faces.json"), head: path.join(tmp, "head.json"), track: path.join(tmp, "track.json"), mix: path.join(tmp, "mix.wav"), sounds: SOUNDS, memes: MEMES };
   const python_ = async (mode: string, extra: object = {}, onLine?: (l: string) => void) => {
     fs.writeFileSync(file, JSON.stringify({ ...base, ...extra }));
     await run(python, [path.join(process.cwd(), "core", "editor.py"), mode, file], { onLine });
@@ -265,7 +305,7 @@ async function renderEdit(job: Job, clip: Clip, detail: (d: string) => void): Pr
     const clean = (text: string) => cleanCaption(text, list);
     const ctx: StyleContext = {
       duration,
-      phrases: (clip.edit!.say ? phrasesFromCues(clip.edit!.say) : clip.cues ? phrasesFromCues(clip.cues) : phrasesFrom(clip.words)).map((p) => ({ ...p, text: clean(p.text) })),
+      phrases: spokenPhrases(clip, clip.edit!.say, clean),
       energy: energyOf(path.join(work, "audio.wav"), clip.start, clip.end),
       peak: clip.peak - clip.start,
       face: JSON.parse(fs.readFileSync(base.faces, "utf8")).length > 0,
@@ -279,14 +319,13 @@ async function renderEdit(job: Job, clip: Clip, detail: (d: string) => void): Pr
         const { moments, story, cost, say } = await readClip(ctx, input, { width: size.width, height: size.height }, tmp);
         // Speech the user corrected by hand is right already.
         known = { moments, story, cost, ...(say && !clip.cues ? { say } : {}) };
-        if (known.say) ctx.phrases = known.say;
+        if (known.say) ctx.phrases = spokenPhrases(clip, known.say, clean);
         console.log(`clip ${clip.id}: read by Claude, about $${cost}`);
       } catch (e) {
         known = { note: `Claude could not read this clip (${(e as Error).message.slice(0, 160)}), so only the obvious moments were used.` };
       }
     }
-    const spoken = (m: Moment): Moment => ({ ...m, ...(m.text ? { text: clean(m.text) } : {}) });
-    events = placeFreezes(style.plan({ ...ctx, moments: known.moments?.map(spoken) }), duration);
+    events = placeFreezes(style.plan({ ...ctx, moments: known.moments?.map((m) => cleanMoment(m, clean)) }), duration);
     patch(job.id, clip.id, { events, ...known });
   }
 

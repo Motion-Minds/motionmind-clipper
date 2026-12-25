@@ -5,7 +5,7 @@ Usage: python editor.py faces|track|audio|video job.json
          and job["head"] (the same, ten times per second and smoothed, for text that sticks to the head)
   track: where the head is in the output during each remark and caption -> job["track"] (JSON: {event index: [[t, x, top, size], ...]})
   audio: speech with the cuts made, plus sound effects -> job["mix"] (WAV)
-  video: 1080x1920 frames -> ffmpeg with job["encode"] arguments. Prints "frame N/M".
+  video: 1080x1920 frames -> job["ffmpeg"] (one that can draw text) with job["encode"] arguments. Prints "frame N/M".
 Event times are output seconds; job["keep"] lists the parts of the source that stay, in source
 seconds, each with the time its last frame is held (a freeze): [start, end, hold].
 """
@@ -506,7 +506,7 @@ def video(job):
     expr = "+".join(f"gte(t,{a:.3f})*lt(t,{b:.3f})" for a, b, _ in job["keep"])
     reader = subprocess.Popen(["ffmpeg", "-v", "error", "-nostdin", "-threads", "2", *job["input"], "-an", "-vf", f"fps={FPS},select='{expr}',format=bgr24",
                                "-fps_mode", "passthrough", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, bufsize=w * h * 3, **HIDE)
-    writer = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
+    writer = subprocess.Popen([job["ffmpeg"], "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
                                *job["encode"]], stdin=subprocess.PIPE, cwd=job["dir"], **HIDE)
     try:
         draw(job, reader, writer)

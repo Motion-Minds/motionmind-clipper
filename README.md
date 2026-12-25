@@ -93,7 +93,12 @@ python3.11 -m venv .venv
 .venv/bin/python -m pip install --upgrade faster-whisper
 ```
 
-For edit styles, also install `numpy "opencv-python-headless<5"` in the same environment.
+For edit styles, also install `numpy "opencv-python-headless<5"` in the same environment. On macOS they also need
+Homebrew's `ffmpeg-full`, since its regular `ffmpeg` cannot draw text; Clipper finds it by itself:
+
+```bash
+brew install ffmpeg-full
+```
 
 Clipper finds `.venv` by itself; set `CLIPPER_PYTHON` to use another Python. The `whisper` command of
 `openai-whisper` still works when `faster-whisper` is missing, but is much slower on a CPU.

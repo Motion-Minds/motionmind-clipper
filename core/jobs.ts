@@ -61,6 +61,8 @@ export interface ClipEdit {
   at?: string;
   /** Process that renders it, to notice one that died. */
   pid?: number;
+  /** When it was queued, or when rendering started. */
+  since?: string;
 }
 
 export type StepId = "download" | "analyze" | "transcribe" | "select" | "render";
@@ -153,6 +155,8 @@ export interface Job {
   error?: string;
   source?: SourceInfo;
   clips: Clip[];
+  /** The process working through the queued edits. */
+  editor?: { pid: number; since: string };
 }
 
 const STEPS: [StepId, string][] = [

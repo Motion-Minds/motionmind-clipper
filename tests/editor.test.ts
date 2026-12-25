@@ -1,4 +1,4 @@
-// The edit renderer on synthetic footage: needs ffmpeg and a Python with OpenCV; skipped without one (as in CI).
+// The edit renderer on synthetic footage: needs an ffmpeg with libass and a Python with OpenCV; skipped without them (as in CI).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -11,12 +11,14 @@ process.env.CLIPPER_HOME = home;
 const { createJob, jobDir, readJob, saveJob } = await import("../core/jobs.ts");
 const { listMemes, MEMES, queueEdit, removeEdit, runEdits } = await import("../core/edit.ts");
 const { findPython } = await import("../core/transcribe.ts");
+const { findFfmpeg } = await import("../core/proc.ts");
 const python = await findPython("cv2");
+const drawsText = await findFfmpeg("ass");
 const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
 
 after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
 
-test("a changed plan renders: cut, picture, text, effects, sound", { skip: python ? false : "no Python with OpenCV" }, async () => {
+test("a changed plan renders: cut, picture, text, effects, sound", { skip: !python ? "no Python with OpenCV" : !drawsText ? "no ffmpeg with libass" : false }, async () => {
   const file = path.join(home, "rekaman.mp4");
   ffmpeg("-f", "lavfi", "-i", "color=c=navy:s=640x360:r=30:d=6", "-f", "lavfi", "-i", "sine=f=220:d=6", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", file);
   listMemes();

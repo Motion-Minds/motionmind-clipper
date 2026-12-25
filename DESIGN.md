@@ -206,7 +206,11 @@ vocabulary comes from a Drazen Kanzen "EXE" edit; times are in that video.
 - **Stories are kept.** Rendering again plans from the same story. A story that is replaced or whose edit is removed moves to
   `clip.stories` (the last 20) and can be brought back. What fits when is collected in [docs/EDIT-CONTEXTS.md](docs/EDIT-CONTEXTS.md).
 - **Run**: `PUT …/clips/<id>/style` queues, one `cli.ts edits <job>` worker per job renders the queue. State and plan are in
-  `clip.edit`. The user can change the plan and render again; the plain clip is never touched.
+  `clip.edit`. The user can change the plan and render again; the plain clip is never touched. When the worker dies, the UI
+  gets its edits as failed (`withDeadEdits`), so they can be started again.
+- **Text** needs an ffmpeg with libass: the one on the `PATH`, else Homebrew's `ffmpeg-full` (`findFfmpeg`).
+- **Speech on screen**: the user's edited subtitles, else the corrections of Claude or an agent, else Whisper's words. The word
+  list (`[koreksi]`, `[sensor]`) is applied to it, and to the titles and chat lines of a story.
 - **Source**: the clip in full quality, `clips/<id>/source.*` for links (downloaded again for older clips).
 - **Face**: OpenCV's Haar detector once per second; the spot found in the most frames (at least 35 %) is the facecam, so faces
   in the game do not count. Without one, styles use the game close-up.

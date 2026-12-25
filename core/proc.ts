@@ -70,3 +70,19 @@ export async function has(cmd: string): Promise<boolean> {
     return false;
   }
 }
+
+/** Homebrew keeps ffmpeg-full off the PATH, and its regular ffmpeg leaves some filters out. */
+const FFMPEGS = ["ffmpeg", "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg", "/usr/local/opt/ffmpeg-full/bin/ffmpeg"];
+
+/** An ffmpeg that has `filter`: the one on the PATH, else Homebrew's ffmpeg-full. */
+export async function findFfmpeg(filter: string): Promise<string | undefined> {
+  for (const ffmpeg of FFMPEGS) {
+    try {
+      const { stdout } = await run(ffmpeg, ["-hide_banner", "-filters"], { timeoutMs: 20_000 });
+      if (stdout.split("\n").some((line) => line.trim().split(/\s+/)[1] === filter)) return ffmpeg;
+    } catch {
+      // Not installed: try the next one.
+    }
+  }
+  return undefined;
+}
