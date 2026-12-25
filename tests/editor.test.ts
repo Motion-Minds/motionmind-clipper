@@ -1,4 +1,4 @@
-// The edit renderer on synthetic footage: needs an ffmpeg with libass and a Python with OpenCV; skipped without them (as in CI).
+// The edit renderer on synthetic footage: needs an ffmpeg with libass and a Python with OpenCV; skipped without them, but never in CI.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -18,7 +18,7 @@ const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-v", "error", "-y
 
 after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
 
-test("a changed plan renders: cut, picture, text, effects, sound", { skip: !python ? "no Python with OpenCV" : !drawsText ? "no ffmpeg with libass" : false }, async () => {
+test("a changed plan renders: cut, picture, text, effects, sound", { skip: process.env.CI ? false : !python ? "no Python with OpenCV" : !drawsText ? "no ffmpeg with libass" : false }, async () => {
   const file = path.join(home, "rekaman.mp4");
   ffmpeg("-f", "lavfi", "-i", "color=c=navy:s=640x360:r=30:d=6", "-f", "lavfi", "-i", "sine=f=220:d=6", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", file);
   listMemes();

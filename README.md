@@ -75,7 +75,7 @@ Clone this repository using GitHub's **Code** menu, then open its directory in y
 | --- | --- |
 | Node.js **22.18+** and npm | UI, CLI and background worker; native TypeScript execution |
 | `ffmpeg` and `ffprobe` on `PATH` | All video/audio analysis and rendering |
-| `yt-dlp` on `PATH` | Importing links; not needed for local recordings |
+| `yt-dlp` **2025.11.12+** on `PATH` | Importing links; not needed for local recordings. Older versions fail on every link |
 | Python with `faster-whisper` | Optional local transcription (subtitles) |
 
 On **macOS with Homebrew**:
@@ -128,8 +128,8 @@ On Linux, install Node and FFmpeg using your preferred package manager, then fol
 the upstream yt-dlp and faster-whisper installation instructions.
 
 **Platform status:** macOS (Apple Silicon) is used day to day. CI runs the whole pipeline
-(local file, exact windows, link download through yt-dlp; without Whisper) on Ubuntu and
-Windows. Whisper transcription and real YouTube / TikTok downloads are not covered by CI.
+(local file, exact windows, link download through yt-dlp; without Whisper) and renders one edit on Ubuntu
+and Windows. Whisper transcription and real YouTube / TikTok downloads are not covered by CI.
 
 ### 2. Start Clipper
 
@@ -211,6 +211,14 @@ npm start
 | `CLIPPER_DEVICE` | `auto` | `cuda`, `cpu`, or `auto`: the NVIDIA GPU when it works, else the CPU |
 | `CLIPPER_PYTHON` | `.venv`, then `python` | Python that has `faster-whisper` |
 | `CLIPPER_LANGUAGE` | `id` | Transcription language, e.g. `en` for English |
+| `CLIPPER_COOKIES` | `cookies.txt` in `CLIPPER_HOME` | Cookies file for links that need a signed-in account |
+
+**Links that need an account** (age-restricted, members-only, or "confirm you're not a bot"): export your browser's
+cookies for that site in Netscape format, following the
+[yt-dlp guide](https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp), and save them as
+`~/MotionMindClipper/cookies.txt`. No restart is needed. yt-dlp uses the file for every link and also updates it, so
+give it a copy of its own. Whoever has this file can use your account: never share or commit it, and delete it when you no
+longer need it.
 
 ```text
 ~/MotionMindClipper/
@@ -278,7 +286,8 @@ npm run build
 `npm test` needs `ffmpeg`, `ffprobe` and `yt-dlp` on `PATH`: besides the local request
 boundaries and upload names, it runs the real CLI end to end on synthetic footage
 (local file, exact windows, link download through a local HTTP server), under a data
-folder with a space and a non-ASCII character. CI runs all checks on Ubuntu and Windows,
+folder with a space and a non-ASCII character. The edit renderer is tested when OpenCV and an ffmpeg with
+libass are installed, and always in CI. CI runs all checks on Ubuntu and Windows,
 Node 22.18 and 24. Highlight quality and Whisper are not covered; for processing
 changes, also exercise a short recording you are allowed to share and inspect the output.
 Keep job data, models, recordings, optional font files and personal word lists out of PRs.

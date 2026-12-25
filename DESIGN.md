@@ -60,7 +60,8 @@ Code map:
 
 ### 3.1 Download
 
-- **Link**: `yt-dlp -J` for title, length, uploader, thumbnail.
+- **Link**: `yt-dlp -J` for title, length, uploader, thumbnail. Every call gets this Node as JavaScript runtime
+  (`--js-runtimes`, yt-dlp 2025.11.12 or newer) and the user's cookies file when there is one (`ytdlpArgs`).
   - Up to 10 min long: the whole video at ≤ 1080p is downloaded and used as the source.
   - Longer: only an audio track (`ba[ext=m4a]`) and a ≤ 160p video are downloaded for analysis; each picked clip is
     later downloaded alone at ≤ 1080p with `--download-sections`.
@@ -261,6 +262,7 @@ above the first section and `[koreksi]` lines without `=>`.
 ```text
 $CLIPPER_HOME (default ~/MotionMindClipper)
 ├── words.txt
+├── cookies.txt                  the user's cookies for yt-dlp, Netscape format (optional)
 ├── memes/, sounds/              the user's own pictures and sounds for edits (optional)
 └── jobs/<id>/
     ├── job.json                 input, count, ranges, status, steps, source info, clips
@@ -295,3 +297,4 @@ $CLIPPER_HOME (default ~/MotionMindClipper)
 | `CLIPPER_DEVICE` | `auto` (NVIDIA GPU, else CPU) |
 | `CLIPPER_PYTHON` | `.venv`, then `python` on `PATH` |
 | `CLIPPER_LANGUAGE` | `id` |
+| `CLIPPER_COOKIES` | `$CLIPPER_HOME/cookies.txt`, when it exists |
