@@ -11,7 +11,7 @@ import { impactAt, meme } from "../core/styles/meme.ts";
 import { readMoments } from "../core/styles/moments.ts";
 import { phrasesFrom, phrasesFromCues } from "../core/styles/text.ts";
 import { type EditEvent, type Moment, MOMENTS, STEP, type StyleContext } from "../core/styles/types.ts";
-import { applyCuts, keptParts, type Part, toClip, toOutput } from "../core/timeline.ts";
+import { applyCuts, keptParts, type Part, placeFreezes, toClip, toOutput } from "../core/timeline.ts";
 
 /** 20 s clip: quiet, a scream at 10.4 s while the peak says 10, talking from 13 s. */
 const ctx = (over: Partial<StyleContext> = {}): StyleContext => ({
@@ -72,6 +72,19 @@ test("a freeze adds time, shows its title, and moves what follows", () => {
   assert.equal(of(placed, "chat")[0].t, 7.5);
   assert.equal(of(placed, "sound")[0].t, 4);
   assert.equal(of(applyCuts([...events, { type: "camera", view: "face", t: 4, end: 6 }], parts), "camera")[0].t, 5.5, "the camera waits");
+});
+
+test("a freeze at the start of the clip or right after a cut really stops it", () => {
+  const events: EditEvent[] = [
+    { type: "freeze", look: "black", t: 0, end: 1.5, text: "first" },
+    { type: "cut", t: 4, end: 6 },
+    { type: "freeze", look: "still", t: 6, end: 7 },
+    { type: "freeze", look: "still", t: 9, end: 10 },
+  ];
+  const placed = placeFreezes(events, 12);
+  assert.deepEqual(of(placed, "freeze").map((e) => [e.t, e.end]), [[0.1, 1.6], [6.1, 7.1], [9, 10]]);
+  assert.deepEqual(keptParts(placed, 12).filter(([, , hold]) => hold).map(([, b, hold]) => [b, Math.round(hold * 100) / 100]), [[0.1, 1.5], [6.1, 1], [9, 1]]);
+  assert.equal(checkEvents([events[0]], 12, [])[0].t, 0.1, "also in a plan from the browser");
 });
 
 test("a joke that falls flat: silence, crows, a stretching face, and nothing else", () => {

@@ -21,7 +21,8 @@ flowchart LR
 ```
 
 - **One folder per job**, `job.json` is the single source of truth (status, steps with progress text, clips). The
-  worker rewrites it atomically (temp file + rename); the UI only reads it, except subtitle edits on finished jobs.
+  worker rewrites it atomically (temp file + rename); the UI only reads it, except subtitle edits and queued
+  edit styles on finished jobs. Those and the edits worker take turns through `job.lock` (`withJobLock`).
 - **The worker is a separate, detached Node process** (Node's type stripping runs `core/*.ts` directly), so a job
   survives page reloads and does not block the UI server.
 - **External tools**: ffmpeg/ffprobe for everything audio/video, yt-dlp for links, faster-whisper (or openai-whisper) for speech. No
@@ -59,12 +60,13 @@ Code map:
 
 ### 3.1 Download
 
-- **Link**: `yt-dlp -J` for title, length, uploader, thumbnail.
+- **Link**: `yt-dlp -J` for title, length, uploader, thumbnail. Every call gets this Node as JavaScript runtime
+  (`--js-runtimes`, yt-dlp 2025.11.12 or newer) and the user's cookies file when there is one (`ytdlpArgs`).
   - Up to 10 min long: the whole video at ≤ 1080p is downloaded and used as the source.
   - Longer: only an audio track (`ba[ext=m4a]`) and a ≤ 160p video are downloaded for analysis; each picked clip is
     later downloaded alone at ≤ 1080p with `--download-sections`.
 - **Viewer data** (links only, best effort): the "most replayed" graph from `yt-dlp -J`, and the live chat replay, fetched
-  alongside the media for at most 10 min. Kept are reaction counts per second and short plain messages
+  alongside the media for at most 10 min; edits do not try again after such a timeout. Kept are reaction counts per second and short plain messages
   (for chat bubbles in edit styles), never who wrote them.
 - **File**: used in place (uploads are streamed to `jobs/<id>/source/`, never buffered in memory).
 - Then: `audio.wav` (16 kHz mono) and `proxy-video.mp4` (5 fps, 256 px wide) for analysis.
@@ -166,7 +168,7 @@ not styles, so a new style is one file plus a line in `core/styles/index.ts`.
 | `sound` | `whoosh`, `pop`, `boom`, `ding`, `riser`, `tick`, `snap`, `crow`, `scratch`, `drone`, `alert`, `huh`, `love`, `shock`, `violin`, `shutter`, `faaah`, `thud`, `awkward`, `getout`, `dexter`, `silly`: made in code, or the user's `$CLIPPER_HOME/sounds/<name>.mp3` (silence around it is trimmed, loudness matched to the voice) |
 | `music` | one of those sounds as background music: repeated, lower while he talks, stops dead |
 | `quiet`, `voice` | no sound from the clip; the voice squeaky |
-| `freeze` | the clip stops for a while, on its last frame or on black, with a title |
+| `freeze` | the clip stops for a while, on its last frame or on black, with a title; at the very start (or right after a cut) it moves 0.1 s on, so there is a frame to hold |
 | `cut` | leaves that part out |
 
 **Moments.** The meme style never adds an effect because it is time for one. The clip is first read as a row of moments
@@ -230,7 +232,11 @@ vocabulary comes from a Drazen Kanzen "EXE" edit; times are in that video.
 - **Stories are kept.** Rendering again plans from the same story. A story that is replaced or whose edit is removed moves to
   `clip.stories` (the last 20) and can be brought back. What fits when is collected in [docs/EDIT-CONTEXTS.md](docs/EDIT-CONTEXTS.md).
 - **Run**: `PUT …/clips/<id>/style` queues, one `cli.ts edits <job>` worker per job renders the queue. State and plan are in
-  `clip.edit`. The user can change the plan and render again; the plain clip is never touched.
+  `clip.edit`. The user can change the plan and render again; the plain clip is never touched. When the worker dies, the UI
+  gets its edits as failed (`withDeadEdits`), so they can be started again.
+- **Text** needs an ffmpeg with libass: the one on the `PATH`, else Homebrew's `ffmpeg-full` (`findFfmpeg`).
+- **Speech on screen**: the user's edited subtitles, else the corrections of Claude or an agent, else Whisper's words. The word
+  list (`[koreksi]`, `[sensor]`) is applied to it, and to the titles and chat lines of a story.
 - **Source**: the clip in full quality, `clips/<id>/source.*` for links (downloaded again for older clips).
 - **Face**: OpenCV's Haar detector once per second; the spot found in the most frames (at least 35 %) is the facecam, so faces
   in the game do not count. Without one, styles use the game close-up.
@@ -281,6 +287,7 @@ above the first section and `[koreksi]` lines without `=>`.
 ```text
 $CLIPPER_HOME (default ~/MotionMindClipper)
 ├── words.txt
+├── cookies.txt                  the user's cookies for yt-dlp, Netscape format (optional)
 ├── memes/, sounds/              the user's own pictures and sounds for edits (optional)
 └── jobs/<id>/
     ├── job.json                 input, count, ranges, status, steps, source info, clips
@@ -315,3 +322,4 @@ $CLIPPER_HOME (default ~/MotionMindClipper)
 | `CLIPPER_DEVICE` | `auto` (NVIDIA GPU, else CPU) |
 | `CLIPPER_PYTHON` | `.venv`, then `python` on `PATH` |
 | `CLIPPER_LANGUAGE` | `id` |
+| `CLIPPER_COOKIES` | `$CLIPPER_HOME/cookies.txt`, when it exists |

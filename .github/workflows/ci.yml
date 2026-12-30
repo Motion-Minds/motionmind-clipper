@@ -24,8 +24,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install yt-dlp
-        run: python -m pip install yt-dlp
+      - name: Install yt-dlp, and OpenCV for the edit renderer
+        run: python -m pip install yt-dlp numpy "opencv-python-headless<5"
       - name: Install FFmpeg (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg

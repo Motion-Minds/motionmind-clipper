@@ -24,6 +24,19 @@ export function keptParts(events: EditEvent[], duration: number): Part[] {
   return parts;
 }
 
+/**
+ * A freeze holds the frame before it, so one right where the footage starts (0 s, or the end of a cut) has nothing to
+ * hold and would only cover the moving picture. Such a freeze moves 0.1 s on and keeps its length.
+ */
+export function placeFreezes(events: EditEvent[], duration: number): EditEvent[] {
+  const parts = keptParts(events.filter((e) => e.type === "cut"), duration);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return events.map((e) => {
+    const part = e.type === "freeze" && parts.find(([a, b]) => e.t >= a && e.t < a + 0.05 && b - a > 0.1);
+    return part ? { ...e, t: r2(part[0] + 0.1), end: r2(part[0] + 0.1 + e.end - e.t) } : e;
+  });
+}
+
 /** Clip seconds → output seconds; a time inside a cut lands on the cut. */
 export function toOutput(t: number, parts: Part[]): number {
   let out = 0;

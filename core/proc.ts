@@ -10,6 +10,9 @@ export interface RunOptions {
   timeoutMs?: number;
 }
 
+/** The command ran longer than `timeoutMs`. */
+export class TimeoutError extends Error {}
+
 /** Run a command; resolves with stdout/stderr text, rejects with the stderr tail on a non-zero exit. */
 export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<{ stdout: string; stderr: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<{ stdout: string; stderr: string }>();
@@ -49,7 +52,7 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
   });
   child.on("close", (code) => {
     clearTimeout(timer);
-    if (timedOut) return reject(new Error(`${cmd} took longer than ${Math.round(opts.timeoutMs! / 1000)} s`));
+    if (timedOut) return reject(new TimeoutError(`${cmd} took longer than ${Math.round(opts.timeoutMs! / 1000)} s`));
     const stdout = Buffer.concat(out).toString("utf8");
     const stderr = Buffer.concat(err).toString("utf8");
     if (code === 0) resolve({ stdout, stderr });
@@ -66,4 +69,20 @@ export async function has(cmd: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Homebrew keeps ffmpeg-full off the PATH, and its regular ffmpeg leaves some filters out. */
+const FFMPEGS = ["ffmpeg", "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg", "/usr/local/opt/ffmpeg-full/bin/ffmpeg"];
+
+/** An ffmpeg that has `filter`: the one on the PATH, else Homebrew's ffmpeg-full. */
+export async function findFfmpeg(filter: string): Promise<string | undefined> {
+  for (const ffmpeg of FFMPEGS) {
+    try {
+      const { stdout } = await run(ffmpeg, ["-hide_banner", "-filters"], { timeoutMs: 20_000 });
+      if (stdout.split("\n").some((line) => line.trim().split(/\s+/)[1] === filter)) return ffmpeg;
+    } catch {
+      // Not installed: try the next one.
+    }
+  }
+  return undefined;
 }

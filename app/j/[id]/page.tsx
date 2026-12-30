@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { JobView } from "@/components/JobView";
+import { withDeadEdits } from "@/core/edit.ts";
 import { readJob } from "@/core/jobs.ts";
 
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
       <div className="crumbs">
         <Link href="/">Import</Link> / {job.id}
       </div>
-      <JobView initial={job} />
+      <JobView initial={withDeadEdits(job)} />
     </>
   );
 }
