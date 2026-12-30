@@ -4,7 +4,7 @@ import path from "node:path";
 import { toAss } from "./ass.ts";
 import type { ChatLine } from "./audience.ts";
 import { HOME, type Clip, type ClipEdit, type Job, type SavedStory, type SubtitleCue, jobDir, readJob, saveJob } from "./jobs.ts";
-import { share, words } from "./moments-check.ts";
+import { LONG, share, words } from "./moments-check.ts";
 import { fetchChat, loudness, probe, ytdlp } from "./pipeline.ts";
 import { run } from "./proc.ts";
 import { readClip } from "./reader.ts";
@@ -66,11 +66,12 @@ export function checkEvents(input: unknown, duration: number, memes: string[]): 
     const span = { t, end };
     if (type === "cut" || type === "quiet" || type === "voice") return { type, ...span };
     if (type === "freeze") {
-      if (!["still", "bw", "black"].includes(String(e.look))) throw fail("unknown freeze");
-      return { type, ...span, look: e.look, ...(words(e.text) ? { text: words(e.text) } : {}) } as EditEvent;
+      if (!["still", "bw", "black", "blur", "rays"].includes(String(e.look))) throw fail("unknown freeze");
+      if (e.sound && !(SOUND_NAMES as readonly unknown[]).includes(e.sound)) throw fail("unknown sound");
+      return { type, ...span, look: e.look, ...(words(e.text) ? { text: words(e.text) } : {}), ...(e.sound ? { sound: e.sound } : {}) } as EditEvent;
     }
     if (type === "chat" || type === "text") {
-      const text = words(e.text);
+      const text = words(e.text, e.kind === "message" ? LONG : undefined);
       if (!text) throw fail("the text is empty");
       if (type === "chat") return { type, ...span, text };
       if (!ONE_OF.text[1].includes(String(e.kind))) throw fail("unknown text kind");

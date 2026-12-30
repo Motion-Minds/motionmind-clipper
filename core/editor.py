@@ -20,6 +20,8 @@ import wave
 import cv2
 import numpy as np
 
+from looks import LOOKS
+
 W, H, FPS, RATE = 1080, 1920, 30, 48000
 HIDE = {"creationflags": 0x08000000} if os.name == "nt" else {}
 
@@ -155,7 +157,47 @@ def synth(name, seconds):
         n = max(1, int(min(8, max(0.6, seconds)) * RATE)); t = np.linspace(0, 1, n)
         x = tone(55, n) + tone(58.3, n) + 0.5 * tone(110.7, n) + 0.35 * tone(233 + 6 * t, n) + 0.8 * smooth_noise(n, 240, 8)
         return np.tanh(x) * (0.25 + 0.75 * t ** 1.5) * np.minimum(1, t * 12) * np.minimum(1, (1 - t) * n / RATE * 60)
+    if name == "silly":
+        return silly()
     return np.zeros(1)
+
+
+def pluck(f, seconds, bright):
+    """A plucked string: harmonics that die sooner the higher they are, and the click of the finger."""
+    n = int(seconds * RATE); t = np.arange(n) / RATE
+    x = sum(bright ** (h - 1) * np.sin(2 * np.pi * f * h * (1 + 0.0004 * h * h) * t) * np.exp(-t * (7 + 3.2 * h)) for h in range(1, 9))
+    x = x + 0.25 * np.random.default_rng(9).uniform(-1, 1, n) * np.exp(-t * 260)
+    return x * np.minimum(1, t * 700) * np.minimum(1, (seconds - t) * 60)
+
+
+def tuba(f, seconds):
+    n = int(seconds * RATE); t = np.arange(n) / RATE
+    x = sum(g * np.sin(2 * np.pi * f * h * t) for h, g in ((1, 1.0), (2, 0.7), (3, 0.45), (4, 0.22), (5, 0.1)))
+    return x * np.minimum(1, t * 45) * np.exp(-t * 4) * np.minimum(1, (seconds - t) * 30)
+
+
+def silly():
+    """Tiptoeing up to a joke: tuba on the beat, plucked strings around it. Four bars that repeat."""
+    beat = 60 / 138
+    out = np.zeros(int(16 * beat * RATE))
+    hz = lambda note: 440 * 2 ** ((note - 69) / 12)
+
+    def add(at, x, gain):
+        i = int(at * beat * RATE)
+        x = x[: len(out) - i]
+        out[i:i + len(x)] += gain * x
+    for i, note in enumerate((36, 43, 36, 43, 41, 36, 43, 38, 36, 43, 36, 43, 44, 43, 36, None)):
+        if note:
+            add(i, tuba(hz(note), 0.34), 0.55)
+    for i, chord in enumerate(((63, 67), (63, 67), (63, 67), (63, 67), (60, 65), (60, 65), (62, 65), (62, 65)) * 2):
+        if i < 14:
+            for note in chord:
+                add(i + 0.5, pluck(hz(note), 0.25, 0.45), 0.22)
+    tune = ((0, 72), (0.5, 75), (1, 74), (1.5, 75), (2, 79), (3, 78), (3.5, 79), (4, 80), (4.5, 77), (5, 80), (6, 79), (6.5, 77), (7, 74),
+            (8, 72), (8.5, 75), (9, 74), (9.5, 75), (10, 79), (11, 84), (12, 83), (12.5, 80), (13, 77), (13.5, 74), (14, 72), (14.5, 60))
+    for at, note in tune:
+        add(at, pluck(hz(note), 0.42, 0.55), 0.8)
+    return np.tanh(out)
 
 
 def smooth_noise_env(x):
@@ -177,9 +219,9 @@ def higher(part, ratio=1.38):
 LEVEL = {"whoosh": 0.5, "pop": 0.7, "boom": 1.15, "ding": 0.7, "riser": 0.45,
          "tick": 0.55, "snap": 0.9, "crow": 0.75, "scratch": 0.75, "drone": 0.4,
          "alert": 0.8, "huh": 0.9, "love": 0.6, "shock": 0.85, "violin": 0.45, "shutter": 0.7, "faaah": 0.9,
-         "thud": 1.0, "awkward": 0.8, "getout": 1.05, "dexter": 0.6}
+         "thud": 1.0, "awkward": 0.8, "getout": 1.05, "dexter": 0.6, "silly": 0.7}
 # As background music, next to the voice; and how much of it gives way while he talks.
-MUSIC, DUCK = 0.42, 0.6
+MUSIC, SOLO, DUCK = 0.42, 0.85, 0.6
 # Made from another built-in sound until the user has a file for them.
 LIKE = {"alert": "ding", "huh": "pop", "love": "ding", "shock": "boom", "violin": "drone", "shutter": "snap", "faaah": "boom",
         "thud": "boom", "awkward": "ding", "getout": "boom", "dexter": "drone"}
@@ -235,7 +277,7 @@ def music(job, e, voice, speech):
     n = min(len(voice) - int(e["t"] * RATE), int((e["end"] - e["t"]) * RATE))
     own = find_own(job, e["sound"])
     s = own_sound(own, e["sound"], None) if own else np.repeat(synth(LIKE.get(e["sound"], e["sound"]), 8)[:, None], 2, axis=1)
-    s = np.tile(s, (n // len(s) + 1, 1))[:n] * (MUSIC * speech / loud(s))
+    s = np.tile(s, (n // len(s) + 1, 1))[:n] * ((SOLO if e.get("solo") else MUSIC) * speech / loud(s))
     part = np.abs(voice[int(e["t"] * RATE):][:n]).max(axis=1)
     k = RATE // 20
     blocks = np.pad(part, (0, -n % k)).reshape(-1, k).max(axis=1)
@@ -349,6 +391,11 @@ class Camera:
             cy = min(max(cy, H / 2 / scale), self.h - H / 2 / scale)
             return np.array([math.log(scale), cx, cy])
         fit = W / self.w
+        if shot["view"] == "split":  # the upper half: game that fills it, towards a point of interest
+            scale = max(H / 2 / self.h, fit) * shot.get("zoom", 1)
+            cx = min(max(shot.get("x", 0.5) * self.w, W / 2 / scale), self.w - W / 2 / scale)
+            cy = min(max(shot.get("y", 0.5) * self.h, H / 4 / scale), self.h - H / 4 / scale)
+            return np.array([math.log(scale), cx, cy + H / 4 / scale])  # its middle lies a quarter up
         if shot["view"] == "away":  # the picture drifts off into the dark
             k = min(1.0, max(0.0, (t - shot["t"]) / max(0.5, shot["end"] - shot["t"])))
             return np.array([math.log(fit * (0.94 - 0.5 * k)), self.w / 2, self.h / 2])
@@ -358,6 +405,16 @@ class Camera:
         # Towards a point of interest, without looking past the sides of the source.
         cx = min(max(shot.get("x", 0.5) * self.w, W / 2 / scale), self.w - W / 2 / scale)
         cy = self.h / 2 + (shot.get("y", 0.5) - 0.5) * self.h * 0.6
+        return np.array([math.log(scale), cx, cy])
+
+    def lower(self, t):
+        """The lower half of a split screen: his face, as a view with its middle in the middle of that half."""
+        s, f = self.source_time(t), self.faces
+        x, y, w, h = [np.interp(s, f[:, 0], f[:, i]) for i in range(1, 5)]
+        size = float(np.median(f[:, 4]))
+        scale = max(H / 2 / self.h, W / self.w, H / 2 / (size * 2.1))
+        cx = min(max(x + w / 2, W / 2 / scale), self.w - W / 2 / scale)
+        cy = min(max(y + h / 2 + size * 0.12, H / 4 / scale), self.h - H / 4 / scale)
         return np.array([math.log(scale), cx, cy])
 
     def view(self, t):
@@ -384,6 +441,9 @@ class Camera:
         i = max([k for k, s in enumerate(self.shots) if s["t"] <= t + 1e-6], default=0)
         shot = self.shots[i]
         now = self.target(shot, t)
+        # Into and out of a split screen is a cut: the halves have nothing to glide from.
+        if i and "split" in (shot["view"], self.shots[i - 1]["view"]):
+            return now
         if i == 0 or t - shot["t"] >= self.MOVE:
             return now
         before = self.target(self.shots[i - 1], shot["t"])
@@ -464,6 +524,39 @@ def compose(frame, back, view, dx, dy):
         return front
     out = back.copy()
     out[y0:y1, x0:x1] = front[y0:y1, x0:x1]
+    return out
+
+
+def split(frame, camera, view, t, age):
+    """The game above, his face below, sliding in from both sides."""
+    half = H // 2
+    out = np.zeros((H, W, 3), np.uint8)
+    if not len(camera.faces):
+        return place(frame, view)[0]
+    off = int(half * (1 - ease(age / 0.22)))
+    # `view` has its middle at the bottom of this half; `lower` has it in the middle of its own.
+    out[: half - off] = place(frame, view)[0][off:half]
+    face = place(frame, camera.lower(t))[0][half // 2: half // 2 + half]
+    out[half + off:] = face[: half - off]
+    out[half - 5: half + 5] = 255
+    return out
+
+
+def old_film(out, t, shade):
+    """Pale brown, dark corners, a flickering lamp, dust and scratches."""
+    grey = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)
+    # Old film moves in steps: twelve pictures of dirt per second.
+    step = np.random.default_rng(int(t * 12) + 11)
+    lamp = 1.12 + step.uniform(-0.07, 0.07)
+    tone_ = cv2.merge([cv2.convertScaleAbs(grey, alpha=0.62 * lamp, beta=12), cv2.convertScaleAbs(grey, alpha=0.86 * lamp, beta=18), cv2.convertScaleAbs(grey, alpha=1.0 * lamp, beta=26)])
+    grain = cv2.resize(step.normal(0, 13, (H // 3, W // 3)).astype(np.float32), (W, H), interpolation=cv2.INTER_LINEAR)
+    out = np.clip(tone_ * shade + grain[:, :, None], 0, 255).astype(np.uint8)
+    for _ in range(step.integers(1, 4)):
+        x, bright = int(step.uniform(0, W)), int(step.uniform(120, 235))
+        cv2.line(out, (x, 0), (x + int(step.uniform(-6, 6)), H), (bright, bright, bright), int(step.integers(1, 4)), cv2.LINE_AA)
+    for _ in range(step.integers(2, 7)):
+        at = (int(step.uniform(0, W)), int(step.uniform(0, H)))
+        cv2.ellipse(out, at, (int(step.uniform(2, 9)), int(step.uniform(2, 5))), step.uniform(0, 180), 0, 360, (24, 30, 34) if step.random() < 0.6 else (225, 232, 235), -1, cv2.LINE_AA)
     return out
 
 
@@ -565,8 +658,11 @@ def draw(job, reader, writer):
         view = camera.at(t)
         later = camera.at(t + 0.5 / FPS)
         back = dark if camera.view(t)["view"] == "away" else backdrop(frame)
-        speed = abs(later[0] - view[0]) * 900 + np.hypot(*(later[1:] - view[1:])) * math.exp(view[0])
-        if speed > 6:  # motion blur: several moments of the move in one frame
+        halves = camera.view(t)["view"] == "split"
+        speed = 0 if halves else abs(later[0] - view[0]) * 900 + np.hypot(*(later[1:] - view[1:])) * math.exp(view[0])
+        if halves:
+            out = split(frame, camera, view, t, t - camera.view(t)["t"])
+        elif speed > 6:  # motion blur: several moments of the move in one frame
             acc = np.zeros((H, W, 3), np.float32)
             for k in range(6):
                 acc += compose(frame, back, camera.at(t + k / 6 * 0.9 / FPS), dx, dy)
@@ -588,6 +684,21 @@ def draw(job, reader, writer):
                 red = cv2.merge([cv2.convertScaleAbs(grey, alpha=0.18), cv2.convertScaleAbs(grey, alpha=0.12), cv2.convertScaleAbs(grey, alpha=1.25, beta=45)])
                 k = min(1.0, left * 2.5) * 0.85
                 out = cv2.addWeighted(out, 1 - k, red, k, 0)
+            elif e["effect"] == "rage":
+                # Redder with every second, and gone the moment he calms down.
+                k = 0.12 + 0.68 * ((t - e["t"]) / max(0.3, e["end"] - e["t"])) ** 1.1
+                grey = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)
+                hot = cv2.merge([cv2.convertScaleAbs(grey, alpha=0.32), cv2.convertScaleAbs(grey, alpha=0.26), cv2.convertScaleAbs(grey, alpha=1.15, beta=48)])
+                out = cv2.addWeighted(out, 1 - k, hot, k, 0)
+            elif e["effect"] == "old":
+                out = old_film(out, t, shade)
+            elif e["effect"] in LOOKS:
+                head = camera.head_at(t) if len(camera.head) else (W / 2, 520.0, 520.0)
+                out = LOOKS[e["effect"]](out, t - e["t"], e["end"] - t, head, frame)
+            elif e["effect"] == "blur":
+                k = min(1.0, (t - e["t"]) / 0.15, (e["end"] - t) / 0.15)
+                small = cv2.GaussianBlur(cv2.resize(out, (W // 8, H // 8), interpolation=cv2.INTER_AREA), (0, 0), 3.2)
+                out = cv2.addWeighted(out, 1 - k, cv2.convertScaleAbs(cv2.resize(small, (W, H), interpolation=cv2.INTER_LINEAR), alpha=0.62), k, 0)
             elif e["effect"] == "pink":
                 k = min(1.0, (t - e["t"]) * 4, (e["end"] - t) * 4) * 0.55
                 grey = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY)

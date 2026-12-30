@@ -11,6 +11,15 @@ const KINDS: { key: string; label: string; make: (t: number, end: number, files:
   { key: "title", label: "Meme title (top)", seconds: 3, make: (t, end) => ({ type: "text", kind: "title", t, end, text: "POV:" }) },
   { key: "action", label: "*Action* text", seconds: 1.5, make: (t, end) => ({ type: "text", kind: "action", t, end, text: "action" }) },
   { key: "aside", label: "Remark on the head", seconds: 1.5, make: (t, end) => ({ type: "text", kind: "aside", t, end, text: "remark" }) },
+  { key: "note", label: "*Footnote*", seconds: 2, make: (t, end) => ({ type: "text", kind: "note", t, end, text: "sama aja" }) },
+  { key: "message", label: "Viewer message card", seconds: 4, make: (t, end) => ({ type: "text", kind: "message", t, end, text: "message" }) },
+  { key: "context", label: "Context card", seconds: 3, make: (t, end) => ({ type: "freeze", look: "blur", t: Math.max(0.1, t), end, text: "what happened before", sound: "silly" }) },
+  { key: "caption", label: "Text under framed photo", seconds: 3, make: (t, end) => ({ type: "text", kind: "caption", t, end, text: "sorry guys" }) },
+  { key: "lyric", label: "Remark on a song", seconds: 3, make: (t, end) => ({ type: "text", kind: "lyric", t, end, text: "emang gitu liriknya" }) },
+  { key: "banner", label: "Repost bar (top)", seconds: 4, make: (t, end) => ({ type: "text", kind: "banner", t, end, text: "ironic line" }) },
+  { key: "quote", label: "Quote", seconds: 2.5, make: (t, end) => ({ type: "text", kind: "quote", t, end, text: "quote" }) },
+  { key: "other", label: "Other voice", seconds: 2, make: (t, end) => ({ type: "text", kind: "other", t, end, text: "text" }) },
+  { key: "swarm", label: "Piled-up viewer message", seconds: 2, make: (t, end) => ({ type: "text", kind: "swarm", t, end, text: "message" }) },
   { key: "say", label: "Caption", seconds: 1, make: (t, end) => ({ type: "text", kind: "say", t, end, text: "text" }) },
   { key: "chat", label: "Viewer chat", seconds: 2.5, make: (t, end) => ({ type: "chat", t, end, text: "wkwkwk" }) },
   { key: "image", label: "Meme picture", seconds: 1.5, make: (t, end, files) => ({ type: "image", t, end, file: files[0] ?? "" }) },
@@ -18,8 +27,10 @@ const KINDS: { key: string; label: string; make: (t: number, end: number, files:
   { key: "game", label: "Camera: game close-up", seconds: 2, make: (t, end) => ({ type: "camera", view: "game", t, end }) },
   { key: "wide", label: "Camera: everything", seconds: 2, make: (t, end) => ({ type: "camera", view: "wide", t, end }) },
   { key: "away", label: "Camera: shrink into black", seconds: 3, make: (t, end) => ({ type: "camera", view: "away", t, end }) },
+  { key: "split", label: "Camera: game above face", seconds: 3, make: (t, end) => ({ type: "camera", view: "split", t, end }) },
   { key: "freeze", label: "Freeze with title", seconds: 1.5, make: (t, end) => ({ type: "freeze", look: "still", t, end, text: "title" }) },
   { key: "black", label: "Words on black", seconds: 1.5, make: (t, end) => ({ type: "freeze", look: "black", t, end, text: "sementara itu…" }) },
+  { key: "later", label: "Time jump page", seconds: 2, make: (t, end) => ({ type: "freeze", look: "rays", t: Math.max(0.1, t), end, text: "beberapa saat kemudian…", sound: "silly" }) },
   { key: "quiet", label: "Silence", seconds: 1.5, make: (t, end) => ({ type: "quiet", t, end }) },
   { key: "voice", label: "Squeaky voice", seconds: 2, make: (t, end) => ({ type: "voice", t, end }) },
   { key: "ring", label: "Red ring", seconds: 1.5, make: (t, end) => ({ type: "mark", shape: "ring", t, end, x: 0.5, y: 0.5 }) },
@@ -31,17 +42,33 @@ const KINDS: { key: string; label: string; make: (t: number, end: number, files:
   { key: "dark", label: "Dark edges", seconds: 2, make: (t, end) => ({ type: "effect", effect: "dark", t, end }) },
   { key: "flash", label: "White flash", seconds: 0.2, make: (t, end) => ({ type: "effect", effect: "flash", t, end }) },
   { key: "red", label: "Red", seconds: 0.8, make: (t, end) => ({ type: "effect", effect: "red", t, end }) },
+  { key: "rage", label: "Rage (redder and redder)", seconds: 3, make: (t, end) => ({ type: "effect", effect: "rage", t, end }) },
+  { key: "old", label: "Old film", seconds: 3, make: (t, end) => ({ type: "effect", effect: "old", t, end }) },
+  { key: "blur", label: "Blur", seconds: 2, make: (t, end) => ({ type: "effect", effect: "blur", t, end }) },
+  { key: "frame", label: "Framed photo", seconds: 2, make: (t, end) => ({ type: "effect", effect: "frame", t, end }) },
+  { key: "formulas", label: "Formulas", seconds: 2, make: (t, end) => ({ type: "effect", effect: "formulas", t, end }) },
+  { key: "epic", label: "Epic film", seconds: 2, make: (t, end) => ({ type: "effect", effect: "epic", t, end }) },
+  { key: "threat", label: "Lightning", seconds: 2, make: (t, end) => ({ type: "effect", effect: "threat", t, end }) },
+  { key: "ghost", label: "Pale and see-through", seconds: 2, make: (t, end) => ({ type: "effect", effect: "ghost", t, end }) },
+  { key: "memory", label: "Flashback", seconds: 2, make: (t, end) => ({ type: "effect", effect: "memory", t, end }) },
+  { key: "glory", label: "Rainbow edges", seconds: 2, make: (t, end) => ({ type: "effect", effect: "glory", t, end }) },
+  { key: "fried", label: "Burnt colours", seconds: 2, make: (t, end) => ({ type: "effect", effect: "fried", t, end }) },
+  { key: "sweat", label: "Sweat", seconds: 2, make: (t, end) => ({ type: "effect", effect: "sweat", t, end }) },
+  { key: "loading", label: "Loading bar", seconds: 2, make: (t, end) => ({ type: "effect", effect: "loading", t, end }) },
+  { key: "confused", label: "Question marks", seconds: 2, make: (t, end) => ({ type: "effect", effect: "confused", t, end }) },
+  { key: "green", label: "Green", seconds: 2, make: (t, end) => ({ type: "effect", effect: "green", t, end }) },
   { key: "bw", label: "Black & white", seconds: 1, make: (t, end) => ({ type: "effect", effect: "bw", t, end }) },
   { key: "shake", label: "Shake", seconds: 0.6, make: (t, end) => ({ type: "effect", effect: "shake", t, end }) },
   ...SOUND_NAMES.map((sound) => ({
     key: `sound-${sound}`, label: `Sound: ${sound}`, seconds: 0.5, make: (t: number, end: number): EditEvent => ({ type: "sound", sound, t, end }),
   })),
   { key: "music", label: "Backsound: dexter", seconds: 6, make: (t, end) => ({ type: "music", sound: "dexter", t, end }) },
+  { key: "silly", label: "Backsound: silly", seconds: 6, make: (t, end) => ({ type: "music", sound: "silly", t, end }) },
   { key: "cut", label: "Cut out", seconds: 1, make: (t, end) => ({ type: "cut", t, end }) },
 ];
 
 const keyOf = (e: EditEvent) =>
-  e.type === "text" ? e.kind : e.type === "mark" ? e.shape : e.type === "freeze" ? (e.look === "black" ? "black" : "freeze") : e.type === "camera" ? e.view : e.type === "effect" ? e.effect : e.type === "sound" ? `sound-${e.sound}` : e.type;
+  e.type === "text" ? e.kind : e.type === "mark" ? e.shape : e.type === "freeze" ? (e.look === "black" ? "black" : e.look === "blur" ? "context" : e.look === "rays" ? "later" : "freeze") : e.type === "camera" ? e.view : e.type === "effect" ? e.effect : e.type === "sound" ? `sound-${e.sound}` : e.type === "music" && e.sound === "silly" ? "silly" : e.type;
 
 type Filter = "text" | "all";
 
@@ -86,6 +113,12 @@ export function Effects({ clip, now, seek, busy, save }: {
             <input type="number" step={0.1} min={0} max={e.type === "freeze" ? undefined : duration} value={e.end} aria-label={`Event ${i + 1} end`} onChange={(x) => change(i, { ...e, end: Number(x.target.value) })} />
           </span>
           <span className="edit-kind">{KINDS.find((k) => k.key === keyOf(e))?.label}</span>
+          {e.type === "freeze" && (
+            <select value={e.sound ?? ""} aria-label={`Event ${i + 1} backsound`} onChange={(x) => change(i, { ...e, sound: (x.target.value || undefined) as typeof e.sound })}>
+              <option value="">no music</option>
+              {(["silly", "dexter", "drone"] as const).map((n) => <option key={n}>{n}</option>)}
+            </select>
+          )}
           {e.type === "text" || e.type === "chat" || e.type === "freeze" ? (
             <input className="sub-text" value={e.text ?? ""} aria-label={`Event ${i + 1} text`} onChange={(x) => change(i, { ...e, text: x.target.value })} />
           ) : e.type === "image" ? (
@@ -118,7 +151,7 @@ export function Effects({ clip, now, seek, busy, save }: {
           const kind = KINDS.find((k) => k.key === add)!;
           const t = round(Math.min(now, Math.max(0, duration - kind.seconds)));
           setChanged([...draft, kind.make(t, round(Math.min(duration, t + kind.seconds)), memes.files)].sort((a, b) => a.t - b.t));
-          if (!["title", "action", "aside", "say", "chat", "image", "freeze", "black"].includes(add)) setFilter("all");
+          if (!["title", "action", "aside", "say", "chat", "image", "freeze", "black", "note", "message", "context", "later", "caption", "lyric", "banner", "quote", "other", "swarm"].includes(add)) setFilter("all");
         }}>
           + Add at {shortTime(now)}
         </button>

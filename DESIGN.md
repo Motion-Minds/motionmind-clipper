@@ -163,7 +163,7 @@ not styles, so a new style is one file plus a line in `core/styles/index.ts`.
 | `effect` | `flash`, `red`, `bw`, `shake`, `stretch` (pulled apart sideways only), `pink`, `dark`, `black` |
 | `mark` | `ring`, `lens` (magnifies and lights), `alert` (!), `question` (?) on a spot of the source picture |
 | `image` | a picture from `$CLIPPER_HOME/memes` |
-| `sound` | `whoosh`, `pop`, `boom`, `ding`, `riser`, `tick`, `snap`, `crow`, `scratch`, `drone`, `alert`, `huh`, `love`, `shock`, `violin`, `shutter`, `faaah`, `thud`, `awkward`, `getout`, `dexter`: made in code, or the user's `$CLIPPER_HOME/sounds/<name>.mp3` (silence around it is trimmed, loudness matched to the voice) |
+| `sound` | `whoosh`, `pop`, `boom`, `ding`, `riser`, `tick`, `snap`, `crow`, `scratch`, `drone`, `alert`, `huh`, `love`, `shock`, `violin`, `shutter`, `faaah`, `thud`, `awkward`, `getout`, `dexter`, `silly`: made in code, or the user's `$CLIPPER_HOME/sounds/<name>.mp3` (silence around it is trimmed, loudness matched to the voice) |
 | `music` | one of those sounds as background music: repeated, lower while he talks, stops dead |
 | `quiet`, `voice` | no sound from the clip; the voice squeaky |
 | `freeze` | the clip stops for a while, on its last frame or on black, with a title |
@@ -191,6 +191,31 @@ vocabulary comes from a Drazen Kanzen "EXE" edit; times are in that video.
 | `sad` | regret, defeat | slow, black and white | 10:42, 12:27 |
 | `backsound` | he studies something suspicious | music under several moments, cut off right before the turn | user |
 | `outro` | the clip is over | his face pulled apart, "GET OUT" | user |
+| `rage` | angrier with every sentence | a step closer per sentence, redder and redder | |
+| `message` | he reads one message aloud | the message on a card, his face blurred behind it, no captions | |
+| `footnote` | the editor knows better | a small dry line between asterisks, over other moments | |
+| `context` | the joke needs what came before | one sentence on a blurred still where the clip starts, over silly music | |
+| `old` | silly told as history | old film | |
+| `split` | screen and face both matter | game above, face below | |
+| `excuse` | he keeps defending what nobody accepts, or says sorry without meaning it | A small framed photo of him on black, the excuse under it ("DIUPGRADE GAIS") | |
+| `thinking` | he plans something stupid with great confidence | Formulas drift over the picture | |
+| `epic` | he acts like a hero or gangster, or the game takes itself very seriously | Film bars, warm light, sparks | |
+| `threat` | he threatens somebody, or insults like a villain | Black and white, lightning beside his face | |
+| `sing` | he sings, badly or with strange words | Pale and see-through like an old music video, "*emang gitu liriknya*" | |
+| `flashback` | he tells what happened earlier, or the clip looks back | The picture small, pale and dim | |
+| `glory` | he is proud of what he made, or it is truly beautiful | Strong colours, a rainbow around it | |
+| `fried` | he says something so stupid that the picture breaks | Burnt colours, exactly on that word | |
+| `nervous` | he is in danger or caught, and tries to stay calm | Sweat runs down his face | |
+| `stuck` | he is asked something and nothing comes | A loading bar over his head that stops at 95% | |
+| `confused` | he does not understand at all what is happening | Question marks all around his head | |
+| `swarm` | many viewers say the same thing at once | Their messages pile up, faster and faster, over the blurred game | |
+| `approve` | something is granted or passed, best several times in a row | A green flash each time | |
+| `later` | time passes | A coloured page: "beberapa saat kemudian…" | |
+| `banner` | the whole situation is the joke | A white bar on top like a repost, with one ironic line; the clip runs on under it | |
+| `inside` | he smiles, but is not fine | Black and white, "*help*" small on his forehead | |
+| `disaster` | something is destroyed or lost at once | White flash, a hit, then silence on the damage; a title after a second | |
+| `quote` | he says a line worth remembering, or imitates somebody | The sentence big between quotation marks | |
+| `other` | somebody else speaks: a character, a friend | The camera goes there, the words in green, high on the picture | |
 | `freeze` | the punchline | the picture stops under a title | 8:02 |
 
 - **Claude reads the clip** (`core/reader.ts`), when the user switched that on (`$CLIPPER_HOME/settings.json`, off by

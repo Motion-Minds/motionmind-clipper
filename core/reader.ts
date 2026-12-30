@@ -37,18 +37,19 @@ What makes it work:
 - A scare is "tense" up to it, then "shock" exactly where the sound jumps.
 - Do not use the same kind twice in a row, and do not use a kind only because it exists. Usually 3 to 8 moments for 20 to 40 seconds.
 - A "backsound" lies under other moments; use at most one, "dexter" where he looks at something suspicious, and let it stop right before the scare or the punchline. End with an "outro" of 0.5 to 1 second when his face is visible at the end.
-- Other moments do not overlap, except that a "freeze" stands at a single point in time: it stops the clip there for (end - t) seconds.
+- Other moments do not overlap, except that a "footnote" or "banner" may lie over any of them, and a "freeze" or "later" stands at a single point in time: it stops the clip there for (end - t) seconds.
+- At most one "context", at t 0, and only when a viewer who missed the stream would not get the joke. "message" needs a message he really reads aloud, copied exactly from the chat, for as long as he reads it.
 
 The kinds:
 ${Object.entries(MOMENTS).map(([k, v]) => `- ${k}: ${v}`).join("\n")}
 
 Fields:
 - t, end: seconds in the clip. Use the times of the speech and of the frames.
-- text: the title, card or remark, in the language he speaks. Needed for name, awkward, meanwhile, aside; useful for freeze. For "aside" it is what he says at that point.
-- lines: only for chat and shock: up to 3 viewers' messages, copied exactly from the chat you are given. Never invent one.
+- text: the title, card or remark, in the language he speaks. Needed for name, awkward, meanwhile, aside, footnote, context, message, excuse, banner, quote; useful for freeze. For "aside" it is what he says at that point.
+- lines: only for chat, swarm and shock: up to 3 viewers' messages, copied exactly from the chat you are given. Never invent one.
 - x, y: the pixel in the frames of the thing to look at (0,0 is top left). Only when you can really see it; for notice, name, explain, shock, tense.
 - mark: for notice: "ring" around it, "lens" when it is small or dark, "alert" for danger, "question" when he wonders.
-- sound: the music of a backsound; for freeze and aside only when it fits better than a camera shutter, such as "shock" on a scary face.
+- sound: the music of a backsound; for context only to replace the silly music; for freeze and aside only when it fits better than a camera shutter, such as "shock" on a scary face.
 - why: the reason, one short sentence in the language he speaks.
 
 corrections: speech recognition mishears. List only phrases that are clearly wrong given the picture and the context, with their number and the right text. Never add words he did not say; leave the list empty when unsure.
@@ -92,6 +93,8 @@ async function frames(input: string[], size: { width: number; height: number }, 
   return { list, width, height };
 }
 
+const FREE = new Set<string>(["freeze", "backsound", "footnote", "context", "banner", "later"]);
+
 /** The answer made safe: known kinds, real chat lines, spots as shares of the picture, no overlaps. */
 export function useReading(answer: unknown, ctx: StyleContext, size: { width: number; height: number }): Omit<Reading, "cost"> {
   const a = answer as { story?: unknown; moments?: unknown[]; corrections?: { phrase: number; text: string }[] };
@@ -101,7 +104,8 @@ export function useReading(answer: unknown, ctx: StyleContext, size: { width: nu
     const m = { ...(raw as Record<string, unknown>) };
     if (m.x != null && m.y != null) Object.assign(m, { x: Number(m.x) / size.width, y: Number(m.y) / size.height });
     if (Array.isArray(m.lines)) m.lines = m.lines.filter((l) => written.has(String(l))).slice(0, 3);
-    if (m.kind === "chat" && !(m.lines as unknown[] | null)?.length) continue;
+    if (m.kind === "message" && !written.has(String(m.text))) continue;
+    if ((m.kind === "chat" || m.kind === "swarm") && !(m.lines as unknown[] | null)?.length) continue;
     try {
       ok.push(...checkMoments([m], ctx.duration));
     } catch {
@@ -112,10 +116,10 @@ export function useReading(answer: unknown, ctx: StyleContext, size: { width: nu
   const moments: Moment[] = [];
   let free = 0;
   for (const m of ok) {
-    // A freeze takes no clip time and music lies under the rest: neither overlaps anything.
-    if (m.kind === "freeze" || m.kind === "backsound") moments.push(m);
+    // These take no clip time or lie over or under the rest: they overlap nothing.
+    if (FREE.has(m.kind)) moments.push(m);
     else {
-      const next = ok.find((o) => o.kind !== "freeze" && o.kind !== "backsound" && o.t > m.t);
+      const next = ok.find((o) => !FREE.has(o.kind) && o.t > m.t);
       const t = Math.max(m.t, free);
       const end = next ? Math.min(m.end, Math.max(next.t, t)) : m.end;
       if (end - t < 0.3) continue;

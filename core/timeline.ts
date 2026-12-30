@@ -45,7 +45,8 @@ export function applyCuts(events: EditEvent[], parts: Part[]): EditEvent[] {
       if (e.type !== "freeze") return [{ ...e, t: t + hold, end: toOutput(e.end, parts) }];
       const end = t + e.end - e.t;
       const out: EditEvent[] = e.look === "still" ? [] : [{ type: "effect", effect: e.look, t, end }];
-      if (e.text) out.push({ type: "text", kind: e.look === "black" ? "card" : "title", text: e.text, t, end });
+      if (e.text) out.push({ type: "text", kind: e.look === "black" || e.look === "rays" ? "card" : e.look === "blur" ? "context" : "title", text: e.text, t, end });
+      if (e.sound) out.push({ type: "music", sound: e.sound, solo: true, t, end });
       return out;
     })
     .filter((e) => e.end - e.t > 0.04)

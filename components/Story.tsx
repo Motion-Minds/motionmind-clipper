@@ -10,7 +10,10 @@ import { Menu } from "./Menu";
 const NAMES: Record<MomentKind, string> = {
   start: "Start", name: "Name", garing: "Flat joke", laugh: "Laugh", chat: "Chat", awkward: "Awkward", explain: "Explains", fast: "Talks fast",
   realise: "Realises", meanwhile: "Meanwhile", notice: "Notices", tense: "Tension", shock: "Scare", sad: "Sad", romance: "Romance", aside: "Remark",
-  freeze: "Punchline", backsound: "Backsound", outro: "Ending",
+  freeze: "Punchline", rage: "Rage", message: "Reads chat", footnote: "Footnote", context: "Context", old: "Old film", split: "Side by side",
+  excuse: "Excuse", thinking: "Thinks hard", epic: "Epic", threat: "Threat", sing: "Sings", flashback: "Flashback", glory: "Proud", fried: "Cursed line",
+  nervous: "Nervous", stuck: "Brain stuck", confused: "Confused", swarm: "Chat piles up", approve: "Approved", later: "Time jump", banner: "Repost bar",
+  inside: "Not fine", disaster: "Disaster", quote: "Quote", other: "Other voice", backsound: "Backsound", outro: "Ending",
 };
 const words = (m: Moment) => m.text ?? m.lines?.join(" · ");
 

@@ -193,3 +193,67 @@ test("every kind of moment is described in docs/EDIT-CONTEXTS.md", () => {
   const doc = fs.readFileSync(new URL("../docs/EDIT-CONTEXTS.md", import.meta.url), "utf8");
   assert.deepEqual(Object.keys(MOMENTS).filter((k) => !doc.includes(`| \`${k}\` |`)), []);
 });
+
+test("rage comes closer step by step and ends when he calms down", () => {
+  const phrases = [0, 1, 2, 3].map((i) => ({ start: 5 + i, end: 5.8 + i, text: "woi" }));
+  const events = meme.plan(ctx({ phrases, moments: [{ kind: "rage", t: 5, end: 9 }] }));
+  const zooms = of(events, "camera").filter((e) => e.t >= 5 && e.t < 9).map((e) => e.zoom!);
+  assert.equal(zooms.length, 4);
+  assert.ok(zooms.every((z, i) => i === 0 || z > zooms[i - 1]), String(zooms));
+  assert.deepEqual(of(events, "effect").filter((e) => e.effect === "rage").map((e) => [e.t, e.end]), [[5, 9]]);
+});
+
+test("a message he reads replaces the captions; a footnote lies over other moments", () => {
+  const events = meme.plan(ctx({ moments: [{ kind: "message", t: 12.8, end: 15.2, text: "bang potong dulu" }, { kind: "footnote", t: 13, end: 14, text: "telat" }] }));
+  assert.deepEqual(of(events, "text").map((e) => [e.kind, e.text]), [["message", "bang potong dulu"], ["note", "telat"]]);
+});
+
+test("a context card opens the clip, also when the clip starts with a cut", () => {
+  const text = "Orderan ga kelar kelar perkara tomat";
+  for (const first of [0, 13]) {
+    const events = meme.plan(ctx({ phrases: [{ start: 13, end: 15, text: "tomat" }], moments: [{ kind: "context", t: 0, end: 1, text }, { kind: "aside", t: Math.max(0.2, first), end: first + 1.5, text: "nah" }, { kind: "sad", t: 16, end: 18 }] }));
+    const parts = keptParts(events, 20);
+    const card = applyCuts(events, parts).find((e) => e.type === "text" && e.kind === "context")!;
+    assert.ok(card && card.t < 0.2, `at ${card?.t}`);
+    assert.ok(card.end - card.t >= 2, "long enough to read");
+    const [tune] = of(applyCuts(events, parts), "music");
+    assert.deepEqual([tune.sound, tune.solo, tune.t, tune.end], ["silly", true, card.t, card.end]);
+  }
+});
+
+test("a split screen needs a face, and captions go on the line between the halves", () => {
+  const moments: Moment[] = [{ kind: "split", t: 12, end: 16 }];
+  const events = meme.plan(ctx({ moments }));
+  assert.match(toAss(events), /pos\(540,960\)/);
+  assert.ok(of(meme.plan(ctx({ moments, face: false })), "camera").every((e) => e.view !== "split"));
+});
+
+test("cards need a text; a long message is kept and wrapped", () => {
+  assert.throws(() => checkMoments([{ kind: "message", t: 1, end: 2 }], 20), /needs a text/);
+  const text = "bang ".repeat(40).trim();
+  const [m] = checkMoments([{ kind: "message", t: 1, end: 5, text }], 20);
+  assert.equal(m.text, text);
+  const [e] = checkEvents([{ type: "text", kind: "message", t: 1, end: 5, text }], 20, []);
+  assert.ok((toAss([e]).match(/,,bang|\}bang/g) ?? []).length >= 5);
+});
+
+test("every kind of moment becomes a valid plan, with its own look", () => {
+  const seen = new Map<string, string>();
+  for (const kind of Object.keys(MOMENTS) as Moment["kind"][]) {
+    const [m] = checkMoments([{ kind, t: 13, end: 16, text: "tes", lines: ["satu", "dua", "tiga"], ...(kind === "backsound" ? { sound: "dexter" } : {}), ...(kind === "explain" ? { x: 0.4, y: 0.4 } : {}) }], 20);
+    const events = meme.plan(ctx({ moments: [m] }));
+    assert.deepEqual(checkEvents(events, 20, []).length, events.length, kind);
+    assert.ok(toAss(applyCuts(events, keptParts(events, 20))).includes("[Events]"), kind);
+    const key = JSON.stringify(events);
+    assert.ok(!seen.has(key), `${kind} looks like ${seen.get(key)}`);
+    seen.set(key, kind);
+  }
+});
+
+test("another voice gets its own captions, and piled-up messages do not cover each other", () => {
+  const other = of(meme.plan(ctx({ moments: [{ kind: "other", t: 12.9, end: 15.2 }] })), "text");
+  assert.deepEqual(other.map((e) => e.kind), ["other", "other"]);
+  const swarm = meme.plan(ctx({ moments: [{ kind: "swarm", t: 13, end: 17, lines: ["a", "b", "c", "d"] }] }));
+  const spots = new Set([...toAss(swarm).matchAll(/pos\((\d+,\d+)\)\\1c&HFFFFFF&\\p1/g)].map((x) => x[1]));
+  assert.equal(spots.size, 4);
+});

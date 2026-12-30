@@ -25,7 +25,8 @@ export function impactAt({ energy, peak, duration }: StyleContext): number {
 
 /** Silences longer than 1.6 s, trimmed to 0.5 s on each side; never a moment (without any: the run-up to the impact and the reaction to it). */
 export function deadAir({ duration, phrases }: StyleContext, impact: number, moments: Moment[] = []): { t: number; end: number }[] {
-  moments = moments.filter((m) => m.kind !== "backsound");
+  // Music lies under the rest, and a context card moves to where the clip starts.
+  moments = moments.filter((m) => m.kind !== "backsound" && m.kind !== "context");
   const busy = [...phrases.map((p) => [p.start - 0.5, p.end + 0.5]), ...(moments.length ? moments.map((m) => [m.t - 0.15, m.kind === "freeze" ? m.t : m.end + 0.15]) : [[impact - 2.6, impact + 3]])].sort((a, b) => a[0] - b[0]);
   const cuts: { t: number; end: number }[] = [];
   let at = 0;
@@ -42,6 +43,9 @@ export function deadAir({ duration, phrases }: StyleContext, impact: number, mom
 }
 
 type Draft = { events: EditEvent[]; /** Speech in these parts is shown another way. */ silentText: [number, number][] };
+
+/** Seconds it takes to read a card. */
+const reading = (text: string) => Math.min(5, Math.max(2, 0.8 + text.split(/\s+/).length * 0.28));
 
 /** How each kind of moment is told. `last` is the end of the clip. */
 function tell(m: Moment, ctx: StyleContext, d: Draft): void {
@@ -181,6 +185,156 @@ function tell(m: Moment, ctx: StyleContext, d: Draft): void {
         d.silentText.push([t, end]);
       }
       break;
+    case "rage": {
+      // One step closer with every sentence, never at full size from the start.
+      const starts = ctx.phrases.map((p) => p.start).filter((s, i, all) => s > t + 0.35 && s < end - 0.25 && (i === 0 || s - all[i - 1] > 0.25)).slice(0, 7);
+      const steps = [t, ...(starts.length ? starts : [t + (end - t) / 3, t + ((end - t) * 2) / 3])];
+      steps.forEach((from, i) => {
+        cam(from, steps[i + 1] ?? end, close, { zoom: r2(0.85 + (0.75 * i) / Math.max(2, steps.length - 1)) });
+        if (i) effect(from, from + 0.22, "shake");
+      });
+      effect(t, end, "rage");
+      if (m.sound) sound(t, m.sound, 0.5);
+      break;
+    }
+    case "message":
+      cam(t, end, close, { zoom: 0.9 });
+      effect(t, end, "blur");
+      put({ type: "text", kind: "message", t, end, text: m.text ?? "" });
+      sound(t, "pop", 0.2);
+      // The card already says what he reads.
+      d.silentText.push([t, end]);
+      break;
+    case "footnote":
+      put({ type: "text", kind: "note", t, end, text: m.text ?? "" });
+      break;
+    case "context":
+      put({ type: "freeze", look: "blur", t, end: t + Math.max(end - t, reading(m.text ?? "")), text: m.text, sound: m.sound ?? "silly" });
+      break;
+    case "old":
+      cam(t, end, close, { zoom: 0.92 });
+      effect(t, end, "old");
+      if (m.sound) put({ type: "music", sound: m.sound, t, end });
+      break;
+    case "split":
+      cam(t, end, face ? "split" : "game", spot ?? {});
+      break;
+    case "excuse":
+      cam(t, end, close, { zoom: 0.8 });
+      effect(t, end, "frame");
+      put({ type: "text", kind: "caption", t, end, text: m.text ?? "" });
+      if (m.sound !== undefined || end - t > 1.5) put({ type: "music", sound: m.sound ?? "violin", t, end });
+      d.silentText.push([t, end]);
+      break;
+    case "thinking":
+      cam(t, end, close, { zoom: 0.85 });
+      effect(t, end, "formulas");
+      put({ type: "music", sound: m.sound ?? "silly", t, end });
+      break;
+    case "epic":
+      cam(t, end, spot ? "game" : close, { ...(spot ?? {}), zoom: 0.92 });
+      effect(t, end, "epic");
+      sound(t, "boom", 1.2);
+      if (m.sound) put({ type: "music", sound: m.sound, t, end });
+      title(t + 0.4, end);
+      break;
+    case "threat":
+      cam(t, end, close, { zoom: 1.1 });
+      effect(t, end, "threat");
+      for (let at = t; at < end - 0.3; at += 1.9) sound(at, "boom", 1);
+      break;
+    case "sing":
+      cam(t, end, close, { zoom: 0.85 });
+      effect(t, end, "ghost");
+      put({ type: "text", kind: "lyric", t: t + 0.4, end, text: m.text ?? "emang gitu liriknya" });
+      break;
+    case "flashback":
+      cam(t, end, spot ? "game" : "wide", spot ?? {});
+      effect(t, end, "memory");
+      title(t + 0.2, end);
+      if (m.sound) put({ type: "music", sound: m.sound, t, end });
+      break;
+    case "glory":
+      cam(t, end, "game", spot ?? {});
+      effect(t, end, "glory");
+      sound(t, m.sound ?? "ding", 0.8);
+      title(t + 0.3, end);
+      break;
+    case "fried":
+      cam(t, end, close, { zoom: 1.35 });
+      effect(t, end, "fried");
+      effect(t, Math.min(end, t + 0.35), "shake");
+      sound(t, m.sound ?? "boom", 1);
+      break;
+    case "nervous":
+      cam(t, end, close, { zoom: 1.05 });
+      effect(t, end, "sweat");
+      for (let at = t; at < end - 0.1; at += 0.5) sound(at, "tick", 0.05);
+      break;
+    case "stuck":
+      cam(t, end, close, { zoom: 0.8 });
+      effect(t, end, "loading");
+      // The bar is where the words would be, and he has none.
+      d.silentText.push([t, end]);
+      break;
+    case "confused":
+      cam(t, end, close, { zoom: 0.8 });
+      effect(t, end, "confused");
+      sound(t + 0.1, m.sound ?? "huh", 0.35);
+      break;
+    case "swarm": {
+      cam(t, end, "wide");
+      effect(t, end, "blur");
+      const lines = (m.lines ?? []).slice(0, 6);
+      lines.forEach((text, i) => {
+        // Faster and faster.
+        const at = t + (end - t) * 0.65 * (1 - (1 - i / lines.length) ** 1.6);
+        put({ type: "text", kind: "swarm", t: at, end, text });
+        sound(at, "pop", 0.1);
+      });
+      d.silentText.push([t, end]);
+      break;
+    }
+    case "approve":
+      cam(t, end, close);
+      effect(t, end, "green");
+      sound(t, m.sound ?? "ding", 0.8);
+      title(t, end);
+      break;
+    case "later":
+      put({ type: "freeze", look: "rays", t: Math.max(0.1, t), end: Math.max(0.1, t) + Math.min(3, Math.max(1.6, end - t)), text: m.text ?? "beberapa saat kemudian…", sound: m.sound ?? "silly" });
+      break;
+    case "banner":
+      put({ type: "text", kind: "banner", t, end, text: m.text ?? "" });
+      break;
+    case "inside":
+      cam(t, end, close, { zoom: 0.95 });
+      effect(t, end, "bw");
+      put({ type: "text", kind: "aside", t: t + 0.3, end, text: `*${(m.text ?? "help").replace(/^\*|\*$/g, "")}*` });
+      if (m.sound) sound(t, m.sound, 1);
+      d.silentText.push([t, end]);
+      break;
+    case "disaster":
+      cam(t, end, "game", { ...(spot ?? {}), zoom: 0.9 });
+      effect(t, t + 0.45, "flash");
+      effect(t, t + 0.5, "shake");
+      sound(t, m.sound ?? "boom", 1.2);
+      // Nobody says a word.
+      put({ type: "quiet", t: t + 0.05, end });
+      title(Math.min(end - 0.6, t + 1.2), end);
+      d.silentText.push([t, end]);
+      break;
+    case "quote":
+      cam(t, end, close, { zoom: 0.95 });
+      put({ type: "text", kind: "quote", t, end, text: m.text ?? "" });
+      d.silentText.push([t, end]);
+      break;
+    case "other":
+      cam(t, end, "game", spot ?? {});
+      if (m.text) put({ type: "text", kind: "other", t, end, text: m.text });
+      else for (const p of ctx.phrases) if (p.start < end - 0.1 && p.end > t + 0.1) put({ type: "text", kind: "other", t: Math.max(t, p.start), end: Math.min(end, p.end), text: p.text });
+      d.silentText.push([t, end]);
+      break;
     case "backsound":
       if (m.sound) put({ type: "music", sound: m.sound, t, end });
       break;
@@ -212,9 +366,13 @@ export const meme: Style = {
     const moments = [...(ctx.moments ?? readMoments(ctx, impact))].sort((a, b) => a.t - b.t);
     const draft: Draft = { events: [], silentText: [] };
     const events = draft.events;
-    for (const m of moments) tell(m, ctx, draft);
-
-    for (const c of deadAir(ctx, impact, moments)) events.push({ type: "cut", ...c });
+    const cuts = deadAir(ctx, impact, moments);
+    for (const m of moments) {
+      const cut = m.kind === "context" && cuts.find((c) => m.t >= c.t - 0.15 && m.t < c.end);
+      const at = cut ? cut.end + 0.1 : Math.max(0.1, m.t);
+      tell(m.kind === "context" ? { ...m, t: at, end: at + m.end - m.t } : m, ctx, draft);
+    }
+    for (const c of cuts) events.push({ type: "cut", ...c });
 
     // Between the moments the camera only follows who matters: him while he talks, the game while he plays.
     const told = events.filter((e) => e.type === "camera").sort((a, b) => a.t - b.t);

@@ -2,7 +2,9 @@
 import { MARKS, type Moment, type MomentKind, MOMENTS, SOUND_NAMES } from "./styles/types.ts";
 
 export const share = (v: unknown) => Math.min(1, Math.max(0, Math.round(Number(v) * 1000) / 1000 || 0));
-export const words = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+export const words = (v: unknown, most = 120) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, most);
+/** A viewer's message is read in full. */
+export const LONG = 240;
 
 /** Moments from a person or an agent, checked like a plan. */
 export function checkMoments(input: unknown, duration: number): Moment[] {
@@ -18,10 +20,13 @@ export function checkMoments(input: unknown, duration: number): Moment[] {
     if (m.sound != null && !(SOUND_NAMES as readonly unknown[]).includes(m.sound)) throw fail(`unknown sound (use ${SOUND_NAMES.join(", ")})`);
     if (kind === "backsound" && m.sound == null) throw fail("a backsound needs a sound");
     if (m.mark != null && !(MARKS as readonly unknown[]).includes(m.mark)) throw fail(`unknown mark (use ${MARKS.join(", ")})`);
+    const text = words(m.text, kind === "message" ? LONG : undefined);
+    if (!text && ["message", "footnote", "context", "excuse", "banner", "quote"].includes(kind)) throw fail(`a ${kind} needs a text`);
+    if (kind === "swarm" && !(Array.isArray(m.lines) && m.lines.some((l) => words(l)))) throw fail("a swarm needs lines");
     return {
       kind, t, end,
-      ...(words(m.text) ? { text: words(m.text) } : {}),
-      ...(Array.isArray(m.lines) ? { lines: m.lines.map(words).filter(Boolean).slice(0, 6) } : {}),
+      ...(text ? { text } : {}),
+      ...(Array.isArray(m.lines) ? { lines: m.lines.map((l) => words(l)).filter(Boolean).slice(0, 6) } : {}),
       ...(m.x != null && m.y != null ? { x: share(m.x), y: share(m.y) } : {}),
       ...(m.sound != null ? { sound: m.sound as Moment["sound"] } : {}),
       ...(words(m.why) ? { why: String(m.why).replace(/\s+/g, " ").trim().slice(0, 240) } : {}),

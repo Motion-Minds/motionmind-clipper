@@ -3,12 +3,17 @@
 import type { SubtitleCue } from "../jobs.ts";
 
 /** What the virtual camera shows: the whole frame, a closer look at the game, the streamer's face, or the whole
- *  picture shrinking away into black. */
-export const VIEWS = ["wide", "game", "face", "away"] as const;
-/** say = captions; aside = sticks to the head; action = *what happens*; title = meme heading; card = words on black. */
-export const TEXTS = ["say", "aside", "action", "title", "card"] as const;
-export const EFFECTS = ["flash", "red", "bw", "shake", "stretch", "pink", "dark", "black"] as const;
-export const SOUND_NAMES = ["whoosh", "pop", "boom", "ding", "riser", "tick", "snap", "crow", "scratch", "drone", "alert", "huh", "love", "shock", "violin", "shutter", "faaah", "thud", "awkward", "getout", "dexter"] as const;
+ *  picture shrinking away into black, or the game above his face. */
+export const VIEWS = ["wide", "game", "face", "away", "split"] as const;
+/** say = captions; aside = sticks to the head; action = *what happens*; title = meme heading; card = words on black;
+ *  note = the editor's dry footnote; message = a viewer's message on a card; context = what happened before;
+ *  caption = under a framed picture; lyric = remark on a song; banner = white bar of a repost; quote = big words over the picture;
+ *  other = what somebody else says; swarm = one of many viewers saying the same. */
+export const TEXTS = ["say", "aside", "action", "title", "card", "note", "message", "context", "caption", "lyric", "banner", "quote", "other", "swarm"] as const;
+export const EFFECTS = ["flash", "red", "bw", "shake", "stretch", "pink", "dark", "black", "rage", "old", "blur",
+  // Drawn by core/looks.py.
+  "frame", "memory", "ghost", "epic", "threat", "glory", "fried", "formulas", "sweat", "loading", "confused", "green", "rays"] as const;
+export const SOUND_NAMES = ["whoosh", "pop", "boom", "ding", "riser", "tick", "snap", "crow", "scratch", "drone", "alert", "huh", "love", "shock", "violin", "shutter", "faaah", "thud", "awkward", "getout", "dexter", "silly"] as const;
 export const MARKS = ["ring", "lens", "alert", "question"] as const;
 export type View = (typeof VIEWS)[number];
 export type TextKind = (typeof TEXTS)[number];
@@ -31,15 +36,15 @@ export type EditEvent =
   | (Span & { type: "image"; file: string })
   | (Span & { type: "sound"; sound: Sound })
   /** The same files as background music: repeated for the whole span, lower while he talks. */
-  | (Span & { type: "music"; sound: Sound })
+  | (Span & { type: "music"; sound: Sound; /** Nothing else is heard: as loud as the voice. */ solo?: boolean })
   /** Points at something in the game; x and y are 0–1 of the source picture. */
   | (Span & { type: "mark"; shape: Mark; x: number; y: number })
   /** No sound from the clip: the silence after a joke that fell flat, or before a scare. */
   | (Span & { type: "quiet" })
   /** The voice squeaky. */
   | (Span & { type: "voice" })
-  /** The clip stops at `t` for `end - t` seconds, on its last frame or on black, with a title or card. */
-  | (Span & { type: "freeze"; look: "still" | "bw" | "black"; text?: string })
+  /** The clip stops at `t` for `end - t` seconds, on its last frame, blurred or on black, with words. */
+  | (Span & { type: "freeze"; look: "still" | "bw" | "black" | "blur" | "rays"; text?: string; /** Music while it stands. */ sound?: Sound })
   /** Leave this part out. */
   | (Span & { type: "cut" });
 
@@ -78,6 +83,31 @@ export const MOMENTS = {
   romance: "He flirts or dreams: pink",
   aside: "A short remark: the words stick to his head",
   freeze: "The picture stops under a title: the punchline",
+  rage: "He gets angrier with every sentence: his face turns red and jumps closer with each shout",
+  message: "He reads one viewer's message aloud: the whole message on a card, his face blurred behind it",
+  footnote: "The editor knows better: a small dry remark between asterisks, over whatever is on screen",
+  context: "The joke needs something that happened earlier: one sentence on a blurred still, before the clip starts",
+  old: "He tells something silly as if it were history, or remembers better days: old film",
+  split: "Screen and face matter at the same time: the game above, his face below",
+  excuse: "He keeps defending something nobody accepts, or apologises without meaning it: a small framed photo on black with the excuse under it",
+  thinking: "He plans something stupid with great confidence: formulas drift over the picture, over silly music",
+  epic: "He acts like a hero or a gangster, or the game takes itself very seriously: film bars, warm light, sparks",
+  threat: "He threatens somebody, or drops an insult like a villain: black and white, lightning beside his face",
+  sing: "He sings, badly or with strange words: his picture pale and see-through like an old music video, with a dry remark",
+  flashback: "He tells what happened earlier, or the clip looks back: the picture small, pale and dim",
+  glory: "He is proud of something or it is truly beautiful: strong colours and a rainbow around it",
+  fried: "He says something so stupid or cursed that the picture breaks: burnt colours, right on that word",
+  nervous: "He is in danger or caught, and tries to stay calm: sweat runs down his face",
+  stuck: "He is asked something and nothing comes: a loading bar over his head that stops at 95 percent",
+  confused: "He does not understand at all what is happening: question marks all around his head",
+  swarm: "Many viewers say the same thing at once: their messages pile up over the blurred game",
+  approve: "Something is granted, chosen or passed, best several times in a row: a green flash with a ding",
+  later: "Time passes: a coloured page with \"a moment later\"",
+  banner: "The whole situation is the joke, as a repost: a white bar on top with one ironic line, over whatever is on screen",
+  inside: "He smiles, but is not fine: black and white, and what he really thinks small on his forehead",
+  disaster: "Something is destroyed or lost at once: white flash, a hit, then silence on the damage",
+  quote: "He says a line worth remembering, or imitates somebody: the sentence big between quotation marks",
+  other: "Somebody else speaks: a character, a friend, a voice on the line. Their words in green, high on the picture",
   backsound: "Music under a longer stretch, over other moments; it stops dead where the mood turns",
   outro: "The last second: his face is pulled apart sideways and a voice throws us out",
 } as const;
@@ -86,7 +116,7 @@ export interface Moment {
   kind: MomentKind;
   t: number;
   end: number;
-  /** Title, card or remark. */
+  /** Title, card, remark, footnote, context or the message he reads. */
   text?: string;
   /** Viewers' messages, for "chat". */
   lines?: string[];

@@ -36,6 +36,10 @@ test("a changed plan renders: cut, picture, text, effects, sound", { skip: pytho
     { type: "image", file: "kucing kaget.png", t: 2, end: 3 },
     { type: "text", kind: "title", text: "POV: tes", t: 1, end: 2 },
     { type: "effect", effect: "shake", t: 3.2, end: 3.6 },
+    { type: "effect", effect: "rage", t: 1, end: 1.6 },
+    { type: "effect", effect: "old", t: 1.6, end: 2 },
+    { type: "effect", effect: "blur", t: 3.5, end: 4 },
+    { type: "camera", view: "split", t: 3.6, end: 4 },
     { type: "sound", sound: "boom", t: 3.2, end: 4 },
   ] });
   assert.equal(await runEdits(job.id), true, readJob(job.id)!.clips[0].edit?.detail ?? "");
